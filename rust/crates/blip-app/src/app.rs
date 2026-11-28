@@ -13,6 +13,7 @@ use blip_core::{clock, store};
 use blip_pet::body::{Action, Body, Geo, Gesture, Landing, Look, Rect, ANIM, STEP};
 use blip_pet::sprites::Stage;
 use blip_ui::menu::{CareButton, Item, Menu, PetCard, Tool};
+
 use blip_ui::scene::{self, Frame, Particle};
 use blip_ui::text::Fonts;
 use blip_ui::theme::{self, Theme};
@@ -1404,6 +1405,10 @@ impl App {
         if self.coins_on() && pet.owns("hoops") {
             extra.push(Item::row("hoop", "Hoops", "game:hoops"));
         }
+        if self.cfg.menu_on("music") {
+            let b = |icon: &'static str, label: &str, cmd: &str| Tool { icon, label: label.into(), cmd: cmd.into(), badge: String::new() };
+            extra.push(Item::Media(vec![b("prev", "Previous", "media:prev"), b("playpause", "Play / pause", "media:play"), b("next", "Next", "media:next")]));
+        }
         if self.basket.is_some() && hatched {
             if crate::basket::pet_inside(self) {
                 extra.push(Item::row("basket", "Out of the basket", "basket:out"));
@@ -1630,6 +1635,11 @@ impl App {
             }
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
                 if let Some(cmd) = m.menu.hover.and_then(|h| m.menu.command(h)) {
+                    if cmd.starts_with("media:") {
+                        // music buttons leave the menu open: skip a few tracks in a row
+                        self.run(el, &cmd);
+                        return;
+                    }
                     self.menu = None;
                     if !cmd.is_empty() {
                         self.run(el, &cmd);
@@ -1695,6 +1705,13 @@ impl App {
                 self.cfg.set("dnd", json!(on));
                 self.board(if on { "Do not disturb" } else { "DND off" }, 3.0);
                 self.windows_dirty = true;
+            }
+            ["media", which] => {
+                if std::env::var_os("BLIP_NO_MEDIA").is_some() {
+                    crate::log(&format!("media key {which} (not sent: test)"));
+                } else {
+                    platform::media_key(which);
+                }
             }
             ["basket", "in"] => crate::basket::go_in(self),
             ["basket", "out"] => crate::basket::hop_out(self),

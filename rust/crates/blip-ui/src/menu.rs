@@ -64,6 +64,8 @@ pub enum Item {
     Row { icon: &'static str, label: String, hint: String, check: Option<bool>, cmd: String, enabled: bool },
     Section { title: String, badge: Option<(String, bool)>, link: Option<(String, String)> },
     Tools(Vec<Tool>),
+    /// "Music" with small previous / play-pause / next buttons on the right
+    Media(Vec<Tool>),
     Person(Person),
     /// a row that sits on the people panel (e.g. "Look again")
     PanelRow { icon: &'static str, label: String, cmd: String },
@@ -152,6 +154,7 @@ impl Menu {
                 Item::Section { .. } => sc(s, 24.0),
                 Item::Person(_) => sc(s, 34.0),
                 Item::Tools(_) => sc(s, 40.0),
+                Item::Media(_) => sc(s, 34.0),
                 _ => sc(s, 30.0),
             };
             rows.push((yy, yy + h));
@@ -178,6 +181,26 @@ impl Menu {
             .map(|k| {
                 let x0 = p + pad + (k as f64 * (w + gap as f64)).round() as i32;
                 (x0, y0 + sc(s, 3.0), x0 + w.round() as i32, y1 - sc(s, 3.0))
+            })
+            .collect()
+    }
+
+    /// The music row's buttons: small pixel squares on the right, the middle one a little wider.
+    fn media_rects(&self, i: usize) -> Vec<(i32, i32, i32, i32)> {
+        let (y0, y1) = self.rows[i];
+        let Item::Media(tools) = &self.items[i] else { return vec![] };
+        let (s, p) = (self.s, self.p);
+        let gap = sc(s, 4.0);
+        let (bw, mid) = (sc(s, 30.0), sc(s, 40.0));
+        let widths: Vec<i32> = (0..tools.len()).map(|k| if k == 1 && tools.len() == 3 { mid } else { bw }).collect();
+        let total: i32 = widths.iter().sum::<i32>() + gap * (widths.len() as i32 - 1);
+        let mut x = self.w - p - sc(s, 10.0) - total;
+        widths
+            .iter()
+            .map(|w| {
+                let r = (x, y0 + sc(s, 4.0), x + w, y1 - sc(s, 4.0));
+                x += w + gap;
+                r
             })
             .collect()
     }
@@ -217,6 +240,7 @@ impl Menu {
                 Item::Sep | Item::Gap => None,
                 Item::Section { link, .. } => (link.is_some() && inside(self.link_rect(i))).then_some(Hit::Link(i)),
                 Item::Tools(_) => self.tool_rects(i).iter().position(|r| inside(*r)).map(|k| Hit::Tool(i, k)),
+                Item::Media(_) => self.media_rects(i).iter().position(|r| inside(*r)).map(|k| Hit::Tool(i, k)),
                 Item::Person(_) => {
                     let [call, msg] = self.person_buttons(i);
                     Some(if inside(call) {
@@ -245,7 +269,7 @@ impl Menu {
                 _ => None,
             },
             Hit::Tool(i, k) => match &self.items[i] {
-                Item::Tools(t) => Some(t[k].cmd.clone()),
+                Item::Tools(t) | Item::Media(t) => Some(t[k].cmd.clone()),
                 _ => None,
             },
             Hit::Call(i) => match &self.items[i] {
@@ -411,6 +435,27 @@ impl Menu {
                         if !tool.badge.is_empty() {
                             let bw = fonts.measure(&tool.badge, fs(TINY), false);
                             fonts.draw(cv, r.2 - sc(s, 4.0) - bw, r.1 + sc(s, 7.0), &tool.badge, fs(TINY), false, t.accent);
+                        }
+                    }
+                }
+                Item::Media(tools) => {
+                    let ix = p + pad + sc(s, 2.0);
+                    cv.icon(ix, cy - 7 * ip / 2, "music", ip, t.muted);
+                    fonts.draw(cv, ix + sc(s, 24.0), cy, "Music", fs(BODY), false, t.ink);
+                    for (k, r) in self.media_rects(i).into_iter().enumerate() {
+                        let hov = self.hover == Some(Hit::Tool(i, k));
+                        cv.pixel_box(r.0, r.1, r.2, r.3, p, if hov { t.accent_soft } else { t.tile });
+                        let col = if hov { t.accent } else { t.ink };
+                        let gw = pixfont::text_width("x", ip);
+                        let gy = (r.1 + r.3 - 7 * ip) / 2;
+                        if tools[k].icon == "playpause" {
+                            // play and pause side by side
+                            let both = 2 * gw + sc(s, 3.0);
+                            let sx = (r.0 + r.2 - both) / 2;
+                            cv.icon(sx, gy, "playtri", ip, col);
+                            cv.icon(sx + gw + sc(s, 3.0), gy, "pause", ip, col);
+                        } else {
+                            cv.icon((r.0 + r.2 - gw) / 2, gy, tools[k].icon, ip, col);
                         }
                     }
                 }

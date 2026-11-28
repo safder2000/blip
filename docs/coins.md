@@ -62,6 +62,17 @@ Pickaxes replace each other (no selling). One hat and one pair of glasses can be
 the pet chirps once when it puts on something new. Wearables show in every pose except the
 curled-up ball. Wallet, wardrobe and finds belong to the person: they carry over to a new egg.
 
+## Looking around the shop
+
+The shop is a set of shelves: each thing sits on its own little shelf with its price (or what you
+can do with it: Wear, Put out, Play, Use) on a pixel button underneath, and a small badge when
+it's yours, worn or out. Hovering a thing tells you what it does. Settings has a Shop button
+too, under the pages on the left.
+
+**Music controls** aren't sold: Settings -> Menu -> Music controls adds a Music row to the pet's
+menu with previous, play/pause and next buttons for whatever is playing (the same as the
+keyboard's media keys). The menu stays open while you use them.
+
 ## Things
 
 **Basket** (50 coins). Somewhere to put your pet away. It sits on the taskbar; drop or throw the

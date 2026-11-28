@@ -7,8 +7,8 @@ use serde_json::{json, Map, Value};
 
 use crate::store::{read_json, write_json};
 
-pub const MENU_DEFAULTS: [(&str, bool); 7] =
-    [("care", true), ("notes", true), ("focus", true), ("office", true), ("basecamp", true), ("dnd", true), ("wander", false)];
+pub const MENU_DEFAULTS: [(&str, bool); 8] =
+    [("care", true), ("notes", true), ("focus", true), ("office", true), ("basecamp", true), ("dnd", true), ("wander", false), ("music", false)];
 
 pub struct Config {
     pub path: PathBuf,

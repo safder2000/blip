@@ -159,6 +159,49 @@ pub fn any_button_down() -> bool {
     unsafe { NSEvent::pressedMouseButtons() != 0 }
 }
 
+/// Press a media key ("prev", "play" or "next") for whatever is playing music: the same
+/// system-defined events the keyboard's media keys send.
+pub fn media_key(which: &str) {
+    use objc2_foundation::NSPoint;
+    extern "C" {
+        fn sel_registerName(name: *const std::os::raw::c_char) -> *const std::ffi::c_void;
+        fn objc_msgSend();
+        fn CGEventPost(tap: u32, event: *mut std::ffi::c_void);
+    }
+    // NX_KEYTYPE_PLAY / NEXT / PREVIOUS
+    let key: isize = match which {
+        "next" => 17,
+        "prev" => 18,
+        _ => 16,
+    };
+    for down in [true, false] {
+        let state: isize = if down { 0xa } else { 0xb };
+        let data1 = (key << 16) | (state << 8);
+        unsafe {
+            let ev: *mut AnyObject = msg_send![
+                objc2::class!(NSEvent),
+                otherEventWithType: 14usize,
+                location: NSPoint::new(0.0, 0.0),
+                modifierFlags: (state << 8) as usize,
+                timestamp: 0.0f64,
+                windowNumber: 0isize,
+                context: std::ptr::null_mut::<AnyObject>(),
+                subtype: 8i16,
+                data1: data1,
+                data2: -1isize
+            ];
+            if ev.is_null() {
+                continue;
+            }
+            let send: unsafe extern "C" fn(*mut AnyObject, *const std::ffi::c_void) -> *mut std::ffi::c_void = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let cg = send(ev, sel_registerName(c"CGEvent".as_ptr()));
+            if !cg.is_null() {
+                CGEventPost(0, cg);
+            }
+        }
+    }
+}
+
 pub fn data_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
         .join("Library/Application Support/Blip")

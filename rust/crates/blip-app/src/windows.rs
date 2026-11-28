@@ -29,7 +29,7 @@ const SPECIES_NAMES: [(&str, &str); 7] =
 const REPEAT: [(&str, &str); 4] = [("once", "Once"), ("weekdays", "Weekdays"), ("everyday", "Every day"), ("weekends", "Weekends")];
 const WHEN: [(&str, &str); 5] =
     [("none", "No reminder"), ("30m", "In 30 min"), ("1h", "In 1 hour"), ("tomorrow", "Tomorrow 9:00"), ("pick", "Pick a time")];
-const MENU_ITEMS: [(&str, &str, &str); 7] = [
+const MENU_ITEMS: [(&str, &str, &str); 8] = [
     ("care", "Care buttons", "Feed, snack, play, clean, medicine and sleep."),
     ("notes", "Notes", "Your notes and reminders."),
     ("focus", "Timer, alarm & stopwatch", "One row of small buttons."),
@@ -37,6 +37,7 @@ const MENU_ITEMS: [(&str, &str, &str); 7] = [
     ("basecamp", "Basecamp tasks", "Only shows while Basecamp is connected."),
     ("dnd", "Do not disturb", "Quick switch for calls."),
     ("wander", "Wander around", "Quick switch for walking around."),
+    ("music", "Music controls", "Previous, play/pause and next for whatever's playing."),
 ];
 const PAGES: [(&str, &str, &str); 5] =
     [("pet", "paw", "Pet"), ("general", "gear", "General"), ("menu", "list", "Menu"), ("office", "people", "Office"), ("basecamp", "check", "Basecamp")];
@@ -457,6 +458,29 @@ fn settings_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &
                     s.page = key.to_string();
                 }
                 ui.add_space(2.0);
+            }
+            if app.coins_on() {
+                // the shop, one click away
+                ui.add_space(8.0);
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(146.0, 36.0), Sense::click());
+                let fill = if resp.hovered() { t.accent_soft } else { t.tile };
+                ui.painter().rect_filled(rect, CornerRadius::same(8), c(fill));
+                let p = gui::px(ui, 2.0);
+                gui::paint_glyph(ui, rect.min.x + 12.0, rect.center().y - 3.5 * p, blip_pet::pixfont::icon("shop"), p, c(t.accent));
+                let font = egui::FontId::new(14.0, egui::FontFamily::Name("bold".into()));
+                ui.painter().text(Pos2::new(rect.min.x + 12.0 + 5.0 * p + 10.0, rect.center().y), egui::Align2::LEFT_CENTER, "Shop", font, c(t.ink));
+                let n = app.pet.coins().to_string();
+                let cp = gui::px(ui, 1.4);
+                let nw = ui.painter().layout_no_wrap(n.clone(), egui::FontId::proportional(12.5), c(t.muted)).size().x;
+                let nx = rect.max.x - 10.0 - nw;
+                ui.painter().text(Pos2::new(rect.max.x - 10.0, rect.center().y), egui::Align2::RIGHT_CENTER, n, egui::FontId::proportional(12.5), c(t.muted));
+                gui::paint_glyph(ui, nx - 5.0 * cp - 4.0, rect.center().y - 3.5 * cp, blip_pet::pixfont::icon("coin"), cp, c(0xe0a020));
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    app.want_window.push("shop".into());
+                }
             }
             ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                 ui.add_space(4.0);
@@ -1581,236 +1605,234 @@ fn ask_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &mut A
 }
 
 // ---------------------------------------------------------------- shop (docs/coins.md)
-fn coin_label(ui: &mut Ui, t: &Theme, n: u64, big: bool) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        gui::icon(ui, "coin", gui::px(ui, if big { 2.0 } else { 1.4 }), c(0xe0a020));
-        if big {
-            gui::h2(ui, &n.to_string());
-        } else {
-            gui::colored(ui, &n.to_string(), t.ink, 13.0);
+/// What a shop tile shows on its shelf.
+enum Shelf<'a> {
+    Sprite(blip_pet::sprites::Sprite, f32),
+    Icon(&'a str, u32, f32),
+}
+
+/// One item on the shop's shelves: its picture, its name, a little badge, and up to two buttons.
+/// Returns which button was clicked (0 or 1). Hovering shows what it does.
+fn shop_tile(ui: &mut Ui, t: &Theme, key: &str, name: &str, about: &str, shelf: Shelf, badge: Option<&str>, buttons: &[gui::PixButton]) -> Option<usize> {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(128.0, 172.0), Sense::hover());
+    let p = gui::px(ui, 2.0);
+    let hov = resp.hovered();
+    gui::pixel_frame(ui, rect, p, c(t.surface), Some(c(if hov { t.accent } else { t.line })));
+    // the shelf: a darker panel with a little ledge the thing sits on
+    let sh = Rect::from_min_size(rect.min + Vec2::new(8.0, 8.0), Vec2::new(rect.width() - 16.0, 84.0));
+    gui::pixel_frame(ui, sh, p, c(t.tile), None);
+    let ledge = Rect::from_min_max(Pos2::new(sh.min.x + 6.0, sh.max.y - 14.0), Pos2::new(sh.max.x - 6.0, sh.max.y - 10.0));
+    ui.painter().rect_filled(ledge, 0.0, c(gui::blend(t.tile, t.ink, 0.12)));
+    match shelf {
+        Shelf::Sprite(g, cp) => {
+            let (_, _, bw, bh) = blip_ui::sprite_bounds(&g);
+            let cp = gui::px(ui, cp);
+            gui::paint_sprite(ui, &g, sh.center().x - bw as f32 * cp / 2.0, ledge.min.y - bh as f32 * cp, cp);
         }
-    });
+        Shelf::Icon(name, col, ip) => {
+            let ip = gui::px(ui, ip);
+            gui::paint_glyph(ui, sh.center().x - 2.5 * ip, ledge.min.y - 7.0 * ip, blip_pet::pixfont::icon(name), ip, c(col));
+        }
+    }
+    if let Some(b) = badge {
+        let bp = gui::px(ui, 1.4);
+        let text = b.to_uppercase();
+        let w = blip_pet::pixfont::text_width(&text, 1) as f32 * bp + 8.0;
+        let br = Rect::from_min_size(sh.min + Vec2::new(4.0, 4.0), Vec2::new(w, 7.0 * bp + 6.0));
+        gui::pixel_frame(ui, br, gui::px(ui, 1.0), c(t.accent), None);
+        for (i, ch) in text.chars().enumerate() {
+            gui::paint_glyph(ui, br.min.x + 4.0 + i as f32 * 6.0 * bp, br.min.y + 3.0, blip_pet::pixfont::glyph(ch), bp, c(t.on_accent));
+        }
+    }
+    let font = egui::FontId::new(13.0, egui::FontFamily::Name("bold".into()));
+    ui.painter().text(Pos2::new(rect.center().x, sh.max.y + 16.0), egui::Align2::CENTER_CENTER, name, font, c(t.ink));
+    let mut out = None;
+    let row = Rect::from_min_max(Pos2::new(rect.min.x + 8.0, rect.max.y - 38.0), Pos2::new(rect.max.x - 8.0, rect.max.y - 10.0));
+    let n = buttons.len().max(1) as f32;
+    let gap = 4.0;
+    // two buttons: a small one (like USE) and a wider one
+    let widths: Vec<f32> = if buttons.len() == 2 { vec![(row.width() - gap) * 0.42, (row.width() - gap) * 0.58] } else { vec![(row.width() - gap * (n - 1.0)) / n; buttons.len()] };
+    let mut x = row.min.x;
+    for (k, b) in buttons.iter().enumerate() {
+        let r = Rect::from_min_size(Pos2::new(x, row.min.y), Vec2::new(widths[k], row.height()));
+        if gui::pixel_button(ui, t, r, ui.make_persistent_id(("shop", key, k)), b) {
+            out = Some(k);
+        }
+        x += widths[k] + gap;
+    }
+    if hov && !about.is_empty() {
+        resp.on_hover_text(about);
+    }
+    out
 }
 
 fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, s: &mut ShopPage) {
     use blip_core::coins::{self, Kind as It, ITEMS};
-    header(ui, t, "shop", "Shop", "Coins come slowly while your pet is looked after and you're at your desk.");
+    use gui::PixButton as B;
+    header(ui, t, "shop", "Shop", "");
     let wallet = app.pet.coins();
-    gui::card(ui, t, 12, |ui| {
-        ui.horizontal(|ui| {
-            coin_label(ui, t, wallet, true);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let why = app.pet.paused_why;
-                if why.is_empty() {
-                    gui::muted(ui, t, "Coins are coming in");
-                } else {
-                    gui::muted(ui, t, &format!("Coins paused: {why}"));
-                }
-            });
-        });
-        if !s.err.is_empty() {
-            gui::colored(ui, &s.err, t.danger, 12.5);
+    // the wallet, like a little counter at the till
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::new(150.0, 40.0), Sense::hover());
+        gui::pixel_frame(ui, r, gui::px(ui, 2.0), c(t.tile), Some(c(t.line)));
+        let cp = gui::px(ui, 2.4);
+        gui::paint_glyph(ui, r.min.x + 12.0, r.center().y - 3.5 * cp, blip_pet::pixfont::icon("coin"), cp, c(0xe0a020));
+        let n = wallet.to_string();
+        let np = gui::px(ui, 2.4);
+        for (i, ch) in n.chars().enumerate() {
+            gui::paint_glyph(ui, r.min.x + 12.0 + 8.0 * cp + i as f32 * 6.0 * np, r.center().y - 3.5 * np, blip_pet::pixfont::glyph(ch), np, c(t.ink));
         }
+        ui.add_space(10.0);
+        ui.vertical(|ui| {
+            ui.add_space(4.0);
+            let why = app.pet.paused_why;
+            gui::muted(ui, t, if why.is_empty() { "Coins are coming in." } else { "Coins are resting for now." });
+            if !why.is_empty() {
+                gui::muted(ui, t, &format!("({why})"));
+            }
+        });
     });
+    if !s.err.is_empty() {
+        gui::colored(ui, &s.err, t.danger, 12.5);
+    }
+    ui.add_space(6.0);
     let species = app.pet.species().to_string();
     let palette = app.pet.palette();
     let stage = if app.pet.stage() == "egg" { "adult".to_string() } else { app.pet.stage().to_string() };
     let mut act: Option<(String, String)> = None; // (verb, id)
     egui::ScrollArea::vertical().id_salt("shop").auto_shrink([false, false]).show(ui, |ui| {
-        // pickaxe: one upgrade at a time
-        gui::section(ui, t, "Pickaxe");
-        let tier = app.pet.pick();
-        gui::card(ui, t, 12, |ui| {
-            ui.horizontal(|ui| {
-                gui::icon(ui, "pick", gui::px(ui, 2.0), c(blip_pet::sprites::pick_color(tier.max(1))));
-                ui.vertical(|ui| {
-                    if tier == 0 {
-                        gui::bold(ui, "No pickaxe yet");
-                        gui::muted(ui, t, "With one, your pet digs up coins now and then.");
-                    } else {
-                        let it = ITEMS.iter().find(|i| i.kind == It::Pick(tier));
-                        gui::bold(ui, it.map(|i| i.name).unwrap_or("Pickaxe"));
-                        gui::muted(ui, t, it.map(|i| i.about).unwrap_or(""));
-                    }
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if let Some(next) = ITEMS.iter().find(|i| i.kind == It::Pick(tier + 1)) {
-                        let label = format!("{} \u{b7} {}", next.name.replace(" pickaxe", ""), next.price);
-                        if gui::button(ui, t, &label, Some("coin"), Kind::Primary, true, wallet >= next.price).clicked() {
-                            act = Some(("buy".into(), next.id.into()));
-                        }
-                    } else {
-                        gui::muted(ui, t, "The best there is");
-                    }
-                });
+        let grid = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+                add(ui);
             });
-        });
+        };
 
         // things to wear
         gui::section(ui, t, "Wear");
         let wearing = app.pet.wearing();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+        grid(ui, &mut |ui| {
             for it in ITEMS.iter().filter(|i| matches!(i.kind, It::Head | It::Face)) {
                 let owned = app.pet.owns(it.id);
                 let on = wearing.iter().any(|w| w == it.id);
-                // preview: the pet with this on, plus whatever it wears in the other slot
-                let mut wear: Vec<String> = wearing
-                    .iter()
-                    .filter(|w| coins::item(w).map(|x| x.kind) != Some(it.kind))
-                    .cloned()
-                    .collect();
+                // the pet with this on, plus whatever it wears in the other slot
+                let mut wear: Vec<String> = wearing.iter().filter(|w| coins::item(w).map(|x| x.kind) != Some(it.kind)).cloned().collect();
                 wear.push(it.id.into());
-                ui.allocate_ui_with_layout(Vec2::new(118.0, 150.0), Layout::top_down(Align::Center), |ui| {
-                    gui::card(ui, t, 8, |ui| {
-                        ui.set_width(100.0);
-                        ui.vertical_centered(|ui| {
-                            let g = gui::pet_sprite_wear(&species, &palette, &stage, "happy", 1, &wear);
-                            gui::avatar(ui, &g, gui::px(ui, 2.0), 30.0);
-                            gui::bold(ui, it.name);
-                            if owned {
-                                let (label, verb) = if on { ("Take off", "off") } else { ("Wear", "wear") };
-                                if gui::button(ui, t, label, None, if on { Kind::Soft } else { Kind::Primary }, true, true).clicked() {
-                                    act = Some((verb.into(), it.id.into()));
-                                }
-                            } else if gui::button(ui, t, &it.price.to_string(), Some("coin"), Kind::Soft, true, wallet >= it.price).clicked() {
-                                act = Some(("buy".into(), it.id.into()));
-                            }
-                        });
-                    });
-                });
+                let g = gui::pet_sprite_wear(&species, &palette, &stage, "happy", 1, &wear);
+                let btn = if !owned {
+                    B { label: "", price: Some(it.price), primary: true, enabled: wallet >= it.price }
+                } else if on {
+                    B { label: "Take off", price: None, primary: false, enabled: true }
+                } else {
+                    B { label: "Wear", price: None, primary: true, enabled: true }
+                };
+                let badge = if on { Some("on") } else if owned { Some("yours") } else { None };
+                if shop_tile(ui, t, it.id, it.name, it.about, Shelf::Sprite(g, 2.2), badge, &[btn]).is_some() {
+                    act = Some((if !owned { "buy" } else if on { "off" } else { "wear" }.into(), it.id.into()));
+                }
             }
         });
 
-        // pills
-        gui::section(ui, t, "Pills");
-        for it in ITEMS.iter().filter(|i| i.kind == It::Pill) {
-            let have = app.pet.pills(it.id);
-            gui::card(ui, t, 10, |ui| {
-                ui.horizontal(|ui| {
-                    gui::icon(ui, if it.id == "energy" { "pill" } else { "moon" }, gui::px(ui, 2.0), c(t.accent));
-                    ui.vertical(|ui| {
-                        gui::bold(ui, &format!("{}  \u{d7}{have}", it.name));
-                        gui::muted(ui, t, it.about);
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if gui::button(ui, t, &it.price.to_string(), Some("coin"), Kind::Soft, true, wallet >= it.price).clicked() {
-                            act = Some(("buy".into(), it.id.into()));
-                        }
-                        if have > 0 && gui::button(ui, t, "Use", None, Kind::Primary, true, true).clicked() {
-                            act = Some(("use".into(), it.id.into()));
-                        }
-                    });
-                });
-            });
-            ui.add_space(4.0);
-        }
-
-        // things for the taskbar
-        gui::section(ui, t, "Things");
-        for it in ITEMS.iter().filter(|i| i.kind == It::Thing) {
-            let owned = app.pet.owns(it.id);
-            let out = crate::basket::wanted(app);
-            gui::card(ui, t, 10, |ui| {
-                ui.horizontal(|ui| {
-                    gui::icon(ui, "basket", gui::px(ui, 2.0), c(0xc88a4a));
-                    ui.vertical(|ui| {
-                        gui::bold(ui, it.name);
-                        gui::muted(ui, t, it.about);
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if !owned {
-                            if gui::button(ui, t, &it.price.to_string(), Some("coin"), Kind::Soft, true, wallet >= it.price).clicked() {
-                                act = Some(("buy".into(), it.id.into()));
-                            }
-                        } else if out {
-                            if gui::button(ui, t, "Put away", None, Kind::Soft, true, true).clicked() {
-                                act = Some(("basket-hide".into(), it.id.into()));
-                            }
-                        } else if gui::button(ui, t, "Put out", None, Kind::Primary, true, true).clicked() {
-                            act = Some(("basket-show".into(), it.id.into()));
-                        }
-                    });
-                });
-            });
-            ui.add_space(4.0);
-        }
-
-        // games: downloaded only when someone gets one
-        gui::section(ui, t, "Games");
-        for it in ITEMS.iter().filter(|i| i.kind == It::Game) {
-            let owned = app.pet.owns(it.id);
-            gui::card(ui, t, 10, |ui| {
-                ui.horizontal(|ui| {
-                    gui::icon(ui, "hoop", gui::px(ui, 2.0), c(0xff7a1a));
-                    ui.vertical(|ui| {
-                        gui::bold(ui, it.name);
-                        gui::muted(ui, t, it.about);
-                        if owned && app.pet.hoops_best() > 0 {
-                            gui::muted(ui, t, &format!("Best {}", app.pet.hoops_best()));
-                        }
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if !owned {
-                            if gui::button(ui, t, &it.price.to_string(), Some("coin"), Kind::Soft, true, wallet >= it.price).clicked() {
-                                act = Some(("buy".into(), it.id.into()));
-                            }
-                            return;
-                        }
-                        match app.addons.hoops() {
-                            crate::addons::State::Ready => {
-                                if gui::button(ui, t, "Play", Some("playtri"), Kind::Primary, true, app.pet.hatched()).clicked() {
-                                    act = Some(("play".into(), it.id.into()));
-                                }
-                            }
-                            crate::addons::State::Downloading => {
-                                gui::muted(ui, t, "Getting it\u{2026}");
-                            }
-                            crate::addons::State::Failed(_) | crate::addons::State::Missing => {
-                                if gui::button(ui, t, "Get", Some("update"), Kind::Soft, true, true).clicked() {
-                                    act = Some(("fetch".into(), it.id.into()));
-                                }
-                            }
-                        }
-                    });
-                });
-                if let crate::addons::State::Failed(e) = app.addons.hoops() {
-                    if owned {
-                        gui::colored(ui, &format!("Couldn't download it ({e})."), t.danger, 12.0);
-                    }
+        // toys and games
+        gui::section(ui, t, "Toys & games");
+        grid(ui, &mut |ui| {
+            for it in ITEMS.iter().filter(|i| i.kind == It::Thing) {
+                let owned = app.pet.owns(it.id);
+                let out = crate::basket::wanted(app);
+                let btn = if !owned {
+                    B { label: "", price: Some(it.price), primary: true, enabled: wallet >= it.price }
+                } else if out {
+                    B { label: "Put away", price: None, primary: false, enabled: true }
+                } else {
+                    B { label: "Put out", price: None, primary: true, enabled: true }
+                };
+                let badge = if owned && out { Some("out") } else if owned { Some("yours") } else { None };
+                if shop_tile(ui, t, it.id, it.name, it.about, Shelf::Sprite(crate::basket::preview(), 2.0), badge, &[btn]).is_some() {
+                    act = Some((if !owned { "buy" } else if out { "basket-hide" } else { "basket-show" }.into(), it.id.into()));
                 }
-            });
-            ui.add_space(4.0);
-        }
+            }
+            for it in ITEMS.iter().filter(|i| i.kind == It::Game) {
+                let owned = app.pet.owns(it.id);
+                let (btn, verb) = if !owned {
+                    (B { label: "", price: Some(it.price), primary: true, enabled: wallet >= it.price }, "buy")
+                } else {
+                    match app.addons.hoops() {
+                        crate::addons::State::Ready => (B { label: "Play", price: None, primary: true, enabled: app.pet.hatched() }, "play"),
+                        crate::addons::State::Downloading => (B { label: "Getting it", price: None, primary: false, enabled: false }, ""),
+                        _ => (B { label: "Get", price: None, primary: false, enabled: true }, "fetch"),
+                    }
+                };
+                let best = app.pet.hoops_best();
+                let badge = if owned && best > 0 { Some(format!("best {best}")) } else { None };
+                let about = match app.addons.hoops() {
+                    crate::addons::State::Failed(e) if owned => format!("{} Couldn't download it ({e}).", it.about),
+                    _ => it.about.to_string(),
+                };
+                if shop_tile(ui, t, it.id, it.name, &about, Shelf::Icon("hoop", 0xff7a1a, 5.0), badge.as_deref(), &[btn]).is_some() && !verb.is_empty() {
+                    act = Some((verb.into(), it.id.into()));
+                }
+            }
+        });
 
-        // finds shelf
+        // tools: the pickaxe (one upgrade at a time) and pills
+        gui::section(ui, t, "Tools");
+        grid(ui, &mut |ui| {
+            let tier = app.pet.pick();
+            let next = ITEMS.iter().find(|i| i.kind == It::Pick(tier + 1));
+            let now = ITEMS.iter().find(|i| i.kind == It::Pick(tier));
+            let (name, about, col) = match (next, now) {
+                (Some(n), _) => (n.name, n.about, blip_pet::sprites::pick_color(tier + 1)),
+                (None, Some(c)) => (c.name, c.about, blip_pet::sprites::pick_color(tier)),
+                _ => ("Pickaxe", "", 0x8a8a8a),
+            };
+            let btn = match next {
+                Some(n) => B { label: if tier == 0 { "" } else { "Up" }, price: Some(n.price), primary: true, enabled: wallet >= n.price },
+                None => B { label: "The best", price: None, primary: false, enabled: false },
+            };
+            let badge = (tier > 0).then(|| coins::PICK_NAMES[tier as usize].to_string());
+            let about = if tier == 0 { "With a pickaxe your pet digs up coins now and then.".to_string() } else { format!("Now: {}. {about}", coins::PICK_NAMES[tier as usize]) };
+            if shop_tile(ui, t, "pick", name, &about, Shelf::Icon("pick", col, 5.0), badge.as_deref(), &[btn]).is_some() {
+                if let Some(n) = next {
+                    act = Some(("buy".into(), n.id.into()));
+                }
+            }
+            for it in ITEMS.iter().filter(|i| i.kind == It::Pill) {
+                let have = app.pet.pills(it.id);
+                let icon = if it.id == "energy" { "pill" } else { "moon" };
+                let badge = (have > 0).then(|| format!("\u{d7}{have}"));
+                let buy = B { label: "", price: Some(it.price), primary: have == 0, enabled: wallet >= it.price };
+                let clicked = if have > 0 {
+                    let use_b = B { label: "Use", price: None, primary: true, enabled: true };
+                    shop_tile(ui, t, it.id, it.name, it.about, Shelf::Icon(icon, t.accent, 6.0), badge.as_deref(), &[use_b, buy])
+                        .map(|k| if k == 0 { "use" } else { "buy" })
+                } else {
+                    shop_tile(ui, t, it.id, it.name, it.about, Shelf::Icon(icon, t.accent, 6.0), None, &[buy]).map(|_| "buy")
+                };
+                if let Some(v) = clicked {
+                    act = Some((v.into(), it.id.into()));
+                }
+            }
+        });
+
+        // the finds shelf
         gui::section(ui, t, "Finds");
         let finds = app.pet.finds();
-        gui::muted(ui, t, "Rare things that turn up while digging.");
-        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+            ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
             for (id, name) in coins::FINDS {
                 let n = finds.get(id).and_then(Value::as_u64).unwrap_or(0);
-                ui.allocate_ui_with_layout(Vec2::new(104.0, 64.0), Layout::top_down(Align::Center), |ui| {
-                    gui::card(ui, t, 8, |ui| {
-                        ui.set_width(86.0);
-                        ui.vertical_centered(|ui| {
-                            if n > 0 {
-                                gui::bold(ui, name);
-                                gui::muted(ui, t, &format!("\u{d7}{n}"));
-                            } else {
-                                gui::bold(ui, "?");
-                                gui::muted(ui, t, "not yet");
-                            }
-                        });
-                    });
-                });
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(98.0, 64.0), Sense::hover());
+                gui::pixel_frame(ui, r, gui::px(ui, 2.0), c(t.tile), Some(c(t.line)));
+                let (title, sub) = if n > 0 { (name.to_string(), format!("\u{d7}{n}")) } else { ("?".to_string(), "not yet".to_string()) };
+                let font = egui::FontId::new(13.0, egui::FontFamily::Name("bold".into()));
+                ui.painter().text(Pos2::new(r.center().x, r.center().y - 8.0), egui::Align2::CENTER_CENTER, title, font, c(if n > 0 { t.ink } else { t.muted }));
+                ui.painter().text(Pos2::new(r.center().x, r.center().y + 12.0), egui::Align2::CENTER_CENTER, sub, egui::FontId::proportional(11.5), c(t.muted));
+                if n == 0 {
+                    resp.on_hover_text("Turns up now and then while digging.");
+                }
             }
         });
-        ui.add_space(8.0);
-        gui::muted(ui, t, "Swap hats and glasses with buddies from the Buddies window.");
+        ui.add_space(10.0);
     });
     if let Some((verb, id)) = act {
         s.err.clear();

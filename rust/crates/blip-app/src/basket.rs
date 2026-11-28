@@ -641,6 +641,13 @@ fn draw(app: &mut App, now: f64) {
     let _ = sprites::GW;
 }
 
+/// The empty basket, for the shop's shelf.
+pub fn preview() -> Sprite {
+    let mut g = Sprite::new();
+    basket_cells(&mut g, false);
+    g
+}
+
 /// Is the basket upright and still (so the pet's bubbles can show over it)?
 pub fn calm(app: &App) -> bool {
     app.basket.as_ref().map_or(false, |b| b.st == St::Rest && norm(b.ang).abs() < 0.05)

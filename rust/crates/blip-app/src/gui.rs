@@ -652,6 +652,62 @@ pub fn step_slider(ui: &mut Ui, t: &Theme, value: f64, steps: &[f64], width: f32
     (i != cur).then(|| steps[i])
 }
 
+/// A box with notched pixel corners and a border, like the pet's menu.
+pub fn pixel_frame(ui: &Ui, r: Rect, p: f32, fill: Color32, border: Option<Color32>) {
+    if let Some(b) = border {
+        pixel_rect(ui, r, p, b);
+        pixel_rect(ui, r.shrink(p), p, fill);
+    } else {
+        pixel_rect(ui, r, p, fill);
+    }
+}
+
+/// What a shop button shows: a label in the pixel font, a price (coin + number), or both.
+pub struct PixButton<'a> {
+    pub label: &'a str,
+    pub price: Option<u64>,
+    pub primary: bool,
+    pub enabled: bool,
+}
+
+/// A pixel-font button filling `r`; returns true when clicked.
+pub fn pixel_button(ui: &mut Ui, t: &Theme, r: Rect, id: egui::Id, b: &PixButton) -> bool {
+    let resp = ui.interact(r, id, if b.enabled { Sense::click() } else { Sense::hover() });
+    let hov = b.enabled && resp.hovered();
+    let (fill, ink) = match (b.enabled, b.primary, hov) {
+        (false, _, _) => (t.tile, t.off),
+        (true, true, false) => (t.accent, t.on_accent),
+        (true, true, true) => (blend(t.accent, 0xffffff, 0.12), t.on_accent),
+        (true, false, false) => (t.accent_soft, t.accent),
+        (true, false, true) => (blend(t.accent_soft, t.accent, 0.25), t.ink),
+    };
+    let p = px(ui, 2.0);
+    pixel_frame(ui, r, p, c(fill), None);
+    let gp = px(ui, 1.6);
+    let label = b.label.to_uppercase();
+    let lw = if label.is_empty() { 0.0 } else { pixfont::text_width(&label, 1) as f32 * gp };
+    let price = b.price.map(|n| n.to_string());
+    let pw = price.as_ref().map_or(0.0, |n| 5.0 * gp + 3.0 * gp + pixfont::text_width(n, 1) as f32 * gp);
+    let gap = if lw > 0.0 && pw > 0.0 { 4.0 * gp } else { 0.0 };
+    let mut x = r.center().x - (lw + gap + pw) / 2.0;
+    let y = r.center().y - 3.5 * gp;
+    for (i, ch) in label.chars().enumerate() {
+        paint_glyph(ui, x + i as f32 * 6.0 * gp, y, pixfont::glyph(ch), gp, c(ink));
+    }
+    x += lw + gap;
+    if let Some(n) = price {
+        paint_glyph(ui, x, y, pixfont::icon("coin"), gp, c(if b.enabled { 0xe0a020 } else { t.off }));
+        x += 8.0 * gp;
+        for (i, ch) in n.chars().enumerate() {
+            paint_glyph(ui, x + i as f32 * 6.0 * gp, y, pixfont::glyph(ch), gp, c(ink));
+        }
+    }
+    if hov {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    b.enabled && resp.clicked()
+}
+
 /// The centred "nothing here" message.
 pub fn empty_state(ui: &mut Ui, t: &Theme, title: &str, text: &str) {
     ui.add_space(14.0);
