@@ -66,8 +66,8 @@ curled-up ball. Wallet, wardrobe and finds belong to the person: they carry over
 
 The shop is a set of shelves: each thing sits on its own little shelf with its price (or what you
 can do with it: Wear, Put out, Play, Use) on a pixel button underneath, and a small badge when
-it's yours, worn or out. Hovering a thing tells you what it does. Settings has a Shop button
-too, under the pages on the left.
+it's yours, worn or out. Hovering a thing tells you what it does. The shop is a page of
+Settings (the menu's Shop button opens it there), with your coins next to it on the left.
 
 **Music controls** aren't sold: Settings -> Menu -> Music controls adds a Music row to the pet's
 menu with previous, play/pause and next buttons for whatever is playing (the same as the

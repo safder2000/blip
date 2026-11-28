@@ -97,6 +97,8 @@ struct SettingsPage {
     bc_id: String,
     bc_secret: String,
     bc_morning: String,
+    /// the shop's last "can't buy that" message
+    shop_err: String,
 }
 
 struct NotesPage {
@@ -126,9 +128,6 @@ struct WelcomePage {
     focus: bool,
 }
 
-struct ShopPage {
-    err: String,
-}
 
 struct TradePage {
     pid: String,
@@ -158,7 +157,6 @@ enum Page {
     Tasks,
     Welcome(WelcomePage),
     NewPet(NewPetPage),
-    Shop(ShopPage),
     Trade(TradePage),
     Ask(AskPage),
 }
@@ -280,6 +278,8 @@ impl Windows {
             None => (what.to_string(), String::new()),
         };
         let name = if name == "status" { "settings".to_string() } else { name };
+        // the shop lives inside Settings
+        let (name, arg) = if name == "shop" { ("settings".to_string(), "shop".to_string()) } else { (name, arg) };
         let key = if name == "ask" { format!("ask:{arg}") } else { name.clone() };
         if let Some(o) = self.open.iter_mut().find(|o| o.name == key) {
             if let (Page::Settings(s), false) = (&mut o.page, arg.is_empty()) {
@@ -292,7 +292,7 @@ impl Windows {
         let (title, size, page) = match name.as_str() {
             "settings" => {
                 let p = Box::new(SettingsPage {
-                    page: if PAGES.iter().any(|p| p.0 == arg) { arg.clone() } else { "pet".into() },
+                    page: if PAGES.iter().any(|p| p.0 == arg) || arg == "shop" { arg.clone() } else { "pet".into() },
                     pet_name: app.pet.s("name").to_string(),
                     my_name: app.cfg.str("display_name").to_string(),
                     server: app.cfg.str("server").to_string(),
@@ -305,8 +305,9 @@ impl Windows {
                     bc_id: app.cfg.str("bc_client_id").to_string(),
                     bc_secret: app.cfg.str("bc_client_secret").to_string(),
                     bc_morning: app.cfg.str("bc_morning").to_string(),
+                    shop_err: String::new(),
                 });
-                ("Settings", (720.0, 640.0), Page::Settings(p))
+                ("Settings", (760.0, 660.0), Page::Settings(p))
             }
             "notes" => ("Notes", (600.0, 620.0), Page::Notes(NotesPage { text: String::new(), when: "none".into(), picked: String::new(), err: String::new(), focus: true })),
             "timers" => (
@@ -328,7 +329,6 @@ impl Windows {
                 ("Welcome to Blip", (600.0, 640.0), Page::Welcome(WelcomePage { name: guess, pet: app.pet.s("name").to_string(), focus: true }))
             }
             "newpet" => ("A new egg", (600.0, 540.0), Page::NewPet(NewPetPage { pet: app.pet.s("name").to_string() })),
-            "shop" => ("Shop", (620.0, 700.0), Page::Shop(ShopPage { err: String::new() })),
             "trade" => ("Swap", (480.0, 360.0), Page::Trade(TradePage { pid: arg.clone(), give: String::new(), get: String::new() })),
             "ask" => {
                 let (title, prompt, text, hint, ok) = ask_texts(app, &arg);
@@ -413,10 +413,6 @@ fn page_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, page: &m
         }
         Page::Welcome(p) => welcome_ui(ui, t, app, p),
         Page::NewPet(p) => new_pet_ui(ui, t, app, p),
-        Page::Shop(p) => {
-            shop_ui(ui, t, app, p);
-            false
-        }
         Page::Trade(p) => trade_ui(ui, t, app, el, p),
         Page::Ask(p) => ask_ui(ui, t, app, el, p),
     }
@@ -463,7 +459,8 @@ fn settings_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &
                 // the shop, one click away
                 ui.add_space(8.0);
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(146.0, 36.0), Sense::click());
-                let fill = if resp.hovered() { t.accent_soft } else { t.tile };
+                let sel = s.page == "shop";
+                let fill = if sel { t.accent_soft } else if resp.hovered() { t.hover } else { t.tile };
                 ui.painter().rect_filled(rect, CornerRadius::same(8), c(fill));
                 let p = gui::px(ui, 2.0);
                 gui::paint_glyph(ui, rect.min.x + 12.0, rect.center().y - 3.5 * p, blip_pet::pixfont::icon("shop"), p, c(t.accent));
@@ -479,7 +476,7 @@ fn settings_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 if resp.clicked() {
-                    app.want_window.push("shop".into());
+                    s.page = "shop".into();
                 }
             }
             ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
@@ -499,6 +496,7 @@ fn settings_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &
                     "menu" => page_menu(ui, t, app),
                     "office" => page_office(ui, t, app, el, s),
                     "basecamp" => crate::office::basecamp_page(ui, t, app, el, &mut s.bc_token, &mut s.bc_id, &mut s.bc_secret, &mut s.bc_morning),
+                    "shop" => shop_ui(ui, t, app, &mut s.shop_err),
                     _ => page_pet(ui, t, app, el, s),
                 }
                 ui.add_space(12.0);
@@ -1605,6 +1603,10 @@ fn ask_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &mut A
 }
 
 // ---------------------------------------------------------------- shop (docs/coins.md)
+fn pill_caption(id: &str) -> &'static str {
+    if id == "energy" { "+40 Energy right away" } else { "Use while it sleeps: naps go 3x faster" }
+}
+
 /// What a shop tile shows on its shelf.
 enum Shelf<'a> {
     Sprite(blip_pet::sprites::Sprite, f32),
@@ -1613,8 +1615,9 @@ enum Shelf<'a> {
 
 /// One item on the shop's shelves: its picture, its name, a little badge, and up to two buttons.
 /// Returns which button was clicked (0 or 1). Hovering shows what it does.
-fn shop_tile(ui: &mut Ui, t: &Theme, key: &str, name: &str, about: &str, shelf: Shelf, badge: Option<&str>, buttons: &[gui::PixButton]) -> Option<usize> {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(128.0, 172.0), Sense::hover());
+#[allow(clippy::too_many_arguments)]
+fn shop_tile(ui: &mut Ui, t: &Theme, key: &str, name: &str, caption: &str, about: &str, shelf: Shelf, badge: Option<&str>, buttons: &[gui::PixButton]) -> Option<usize> {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(128.0, 196.0), Sense::hover());
     let p = gui::px(ui, 2.0);
     let hov = resp.hovered();
     gui::pixel_frame(ui, rect, p, c(t.surface), Some(c(if hov { t.accent } else { t.line })));
@@ -1645,7 +1648,15 @@ fn shop_tile(ui: &mut Ui, t: &Theme, key: &str, name: &str, about: &str, shelf: 
         }
     }
     let font = egui::FontId::new(13.0, egui::FontFamily::Name("bold".into()));
-    ui.painter().text(Pos2::new(rect.center().x, sh.max.y + 16.0), egui::Align2::CENTER_CENTER, name, font, c(t.ink));
+    ui.painter().text(Pos2::new(rect.center().x, sh.max.y + 14.0), egui::Align2::CENTER_CENTER, name, font, c(t.ink));
+    // what it does, in a line or two
+    if !caption.is_empty() {
+        let mut job = egui::text::LayoutJob::simple(caption.to_string(), egui::FontId::proportional(11.0), c(t.muted), rect.width() - 16.0);
+        job.halign = egui::Align::Center;
+        job.wrap.max_rows = 2;
+        let g = ui.painter().layout_job(job);
+        ui.painter().galley(Pos2::new(rect.center().x, sh.max.y + 24.0), g, c(t.muted));
+    }
     let mut out = None;
     let row = Rect::from_min_max(Pos2::new(rect.min.x + 8.0, rect.max.y - 38.0), Pos2::new(rect.max.x - 8.0, rect.max.y - 10.0));
     let n = buttons.len().max(1) as f32;
@@ -1666,7 +1677,7 @@ fn shop_tile(ui: &mut Ui, t: &Theme, key: &str, name: &str, about: &str, shelf: 
     out
 }
 
-fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, s: &mut ShopPage) {
+fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, err: &mut String) {
     use blip_core::coins::{self, Kind as It, ITEMS};
     use gui::PixButton as B;
     header(ui, t, "shop", "Shop", "");
@@ -1692,15 +1703,15 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, s: &mut ShopPage) {
             }
         });
     });
-    if !s.err.is_empty() {
-        gui::colored(ui, &s.err, t.danger, 12.5);
+    if !err.is_empty() {
+        gui::colored(ui, err, t.danger, 12.5);
     }
     ui.add_space(6.0);
     let species = app.pet.species().to_string();
     let palette = app.pet.palette();
     let stage = if app.pet.stage() == "egg" { "adult".to_string() } else { app.pet.stage().to_string() };
     let mut act: Option<(String, String)> = None; // (verb, id)
-    egui::ScrollArea::vertical().id_salt("shop").auto_shrink([false, false]).show(ui, |ui| {
+    {
         let grid = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
@@ -1727,7 +1738,7 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, s: &mut ShopPage) {
                     B { label: "Wear", price: None, primary: true, enabled: true }
                 };
                 let badge = if on { Some("on") } else if owned { Some("yours") } else { None };
-                if shop_tile(ui, t, it.id, it.name, it.about, Shelf::Sprite(g, 2.2), badge, &[btn]).is_some() {
+                if shop_tile(ui, t, it.id, it.name, it.about, "", Shelf::Sprite(g, 2.2), badge, &[btn]).is_some() {
                     act = Some((if !owned { "buy" } else if on { "off" } else { "wear" }.into(), it.id.into()));
                 }
             }
@@ -1747,7 +1758,7 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, s: &mut ShopPage) {
                     B { label: "Put out", price: None, primary: true, enabled: true }
                 };
                 let badge = if owned && out { Some("out") } else if owned { Some("yours") } else { None };
-                if shop_tile(ui, t, it.id, it.name, it.about, Shelf::Sprite(crate::basket::preview(), 2.0), badge, &[btn]).is_some() {
+                if shop_tile(ui, t, it.id, it.name, it.about, "Drop or throw your pet in; grab it to swing it.", Shelf::Sprite(crate::basket::preview(), 2.0), badge, &[btn]).is_some() {
                     act = Some((if !owned { "buy" } else if out { "basket-hide" } else { "basket-show" }.into(), it.id.into()));
                 }
             }
@@ -1768,7 +1779,7 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, s: &mut ShopPage) {
                     crate::addons::State::Failed(e) if owned => format!("{} Couldn't download it ({e}).", it.about),
                     _ => it.about.to_string(),
                 };
-                if shop_tile(ui, t, it.id, it.name, &about, Shelf::Icon("hoop", 0xff7a1a, 5.0), badge.as_deref(), &[btn]).is_some() && !verb.is_empty() {
+                if shop_tile(ui, t, it.id, it.name, it.about, &about, Shelf::Icon("hoop", 0xff7a1a, 5.0), badge.as_deref(), &[btn]).is_some() && !verb.is_empty() {
                     act = Some((verb.into(), it.id.into()));
                 }
             }
@@ -1780,18 +1791,23 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, s: &mut ShopPage) {
             let tier = app.pet.pick();
             let next = ITEMS.iter().find(|i| i.kind == It::Pick(tier + 1));
             let now = ITEMS.iter().find(|i| i.kind == It::Pick(tier));
-            let (name, about, col) = match (next, now) {
-                (Some(n), _) => (n.name, n.about, blip_pet::sprites::pick_color(tier + 1)),
-                (None, Some(c)) => (c.name, c.about, blip_pet::sprites::pick_color(tier)),
-                _ => ("Pickaxe", "", 0x8a8a8a),
-            };
+            // the tile shows the pickaxe it has (or the first one), the button the next one
+            let shown = now.or(next);
+            let shown_tier = tier.max(1);
+            let name = shown.map(|i| i.name).unwrap_or("Pickaxe");
+            let col = blip_pet::sprites::pick_color(shown_tier);
+            let caption = format!("Digs up {} coins about every 25 min", coins::dig_yield(shown_tier));
+            let up_label = next.map(|n| n.name.replace(" pickaxe", "")).unwrap_or_default();
             let btn = match next {
-                Some(n) => B { label: if tier == 0 { "" } else { "Up" }, price: Some(n.price), primary: true, enabled: wallet >= n.price },
+                Some(n) => B { label: if tier == 0 { "" } else { &up_label }, price: Some(n.price), primary: true, enabled: wallet >= n.price },
                 None => B { label: "The best", price: None, primary: false, enabled: false },
             };
-            let badge = (tier > 0).then(|| coins::PICK_NAMES[tier as usize].to_string());
-            let about = if tier == 0 { "With a pickaxe your pet digs up coins now and then.".to_string() } else { format!("Now: {}. {about}", coins::PICK_NAMES[tier as usize]) };
-            if shop_tile(ui, t, "pick", name, &about, Shelf::Icon("pick", col, 5.0), badge.as_deref(), &[btn]).is_some() {
+            let badge = (tier > 0).then(|| "yours".to_string());
+            let mut about = "Your pet digs with it every 20-30 minutes while Food, Fun and Clean are 35 or more and you're at your PC (not while it's asleep, in its basket, or while a fullscreen app or a call is on).".to_string();
+            if let Some(n) = next.filter(|_| tier > 0) {
+                about += &format!(" Next: {}, {} coins a dig.", n.name, coins::dig_yield(tier + 1));
+            }
+            if shop_tile(ui, t, "pick", name, &caption, &about, Shelf::Icon("pick", col, 5.0), badge.as_deref(), &[btn]).is_some() {
                 if let Some(n) = next {
                     act = Some(("buy".into(), n.id.into()));
                 }
@@ -1803,10 +1819,10 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, s: &mut ShopPage) {
                 let buy = B { label: "", price: Some(it.price), primary: have == 0, enabled: wallet >= it.price };
                 let clicked = if have > 0 {
                     let use_b = B { label: "Use", price: None, primary: true, enabled: true };
-                    shop_tile(ui, t, it.id, it.name, it.about, Shelf::Icon(icon, t.accent, 6.0), badge.as_deref(), &[use_b, buy])
+                    shop_tile(ui, t, it.id, it.name, pill_caption(it.id), it.about, Shelf::Icon(icon, t.accent, 6.0), badge.as_deref(), &[use_b, buy])
                         .map(|k| if k == 0 { "use" } else { "buy" })
                 } else {
-                    shop_tile(ui, t, it.id, it.name, it.about, Shelf::Icon(icon, t.accent, 6.0), None, &[buy]).map(|_| "buy")
+                    shop_tile(ui, t, it.id, it.name, pill_caption(it.id), it.about, Shelf::Icon(icon, t.accent, 6.0), None, &[buy]).map(|_| "buy")
                 };
                 if let Some(v) = clicked {
                     act = Some((v.into(), it.id.into()));
@@ -1833,9 +1849,9 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, s: &mut ShopPage) {
             }
         });
         ui.add_space(10.0);
-    });
+    }
     if let Some((verb, id)) = act {
-        s.err.clear();
+        err.clear();
         let r = match verb.as_str() {
             "buy" => {
                 let r = app.pet.buy(&id);
@@ -1868,7 +1884,7 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, s: &mut ShopPage) {
             }
         };
         if let Err(e) = r {
-            s.err = e;
+            *err = e;
         }
         app.flush_pet_events();
     }
