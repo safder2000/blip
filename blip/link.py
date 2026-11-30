@@ -76,7 +76,11 @@ def invite_link(info, team):
 
 def shared_team(info):
     """Team code for everyone who simply enters this server's address."""
-    return "shared:" + info["web"].lower()
+    web = info["web"].lower()
+    # http://, https:// and a bare name for the same server are one team
+    if ":" not in web.split("://", 1)[-1]:
+        return "shared:https://" + info["host"].lower()
+    return "shared:" + web
 
 
 def team_for(server, team):

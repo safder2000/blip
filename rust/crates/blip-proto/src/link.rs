@@ -83,7 +83,15 @@ pub fn parse(text: &str) -> Option<Link> {
 
 /// Team code for everyone who simply enters this server's address.
 pub fn shared_team(link: &Link) -> String {
-    format!("shared:{}", link.web.to_lowercase())
+    // http:// and https:// (and a bare name) for the same server are one team: a name without a
+    // port always counts as its https:// address
+    let web = link.web.to_lowercase();
+    let has_port = web.split("://").nth(1).map_or(false, |hp| hp.contains(':'));
+    if has_port {
+        format!("shared:{web}")
+    } else {
+        format!("shared:https://{}", link.host.to_lowercase())
+    }
 }
 
 /// The team a pet uses: its private team if it has one, else the server's shared team.
@@ -101,4 +109,20 @@ pub fn team_for(server: &str, team: &str) -> String {
 
 pub fn invite_link(link: &Link, team: &str) -> String {
     if team.is_empty() { link.web.clone() } else { format!("{}/#team={team}", link.web) }
+}
+
+#[cfg(test)]
+mod same_team_tests {
+    use super::*;
+
+    #[test]
+    fn http_https_and_a_bare_name_are_one_team() {
+        let a = team_for("http://blip.emilda.co", "");
+        assert_eq!(a, team_for("https://blip.emilda.co", ""));
+        assert_eq!(a, team_for("blip.emilda.co", ""));
+        assert_eq!(a, team_for("HTTPS://Blip.Emilda.co/", ""));
+        assert_eq!(a, "shared:https://blip.emilda.co");
+        // with a port it stays as it was
+        assert_eq!(team_for("192.168.1.200:30620", ""), "shared:http://192.168.1.200:30620");
+    }
 }
