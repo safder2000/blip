@@ -23,7 +23,7 @@ blip-core = { path = "../blip-core" }
 blip-proto = { path = "../blip-proto" }
 chrono = "0.4"
 base64.workspace = true
-socket2 = "0.5"
+socket2 = { version = "0.5", features = ["all"] }
 ureq = { version = "2.10", default-features = false, features = ["native-tls", "json"] }
 native-tls = "0.2"
 sha2.workspace = true

@@ -46,6 +46,8 @@ pub struct Peer {
     pub ip: String,
     /// "lan" or "server"
     pub via: String,
+    /// last heard through the server (also when it's on this network too)
+    pub server_seen: f64,
 }
 
 pub enum NetEvent {
@@ -156,16 +158,27 @@ impl Net {
         let want_tcp = port_env("BLIP_TCP_PORT", TCP_PORT);
         let tcp = TcpListener::bind(("0.0.0.0", want_tcp)).or_else(|_| TcpListener::bind("0.0.0.0:0")).map_err(|e| e.to_string())?;
         let tcp_port = tcp.local_addr().map_err(|e| e.to_string())?.port();
-        let udp = {
+        // the shared announce port; other apps (or an older Blip) may hold it too, so share it,
+        // and if that's not possible still start (the server works without it)
+        let udp_on = |port: u16| -> Result<UdpSocket, String> {
             use socket2::{Domain, Protocol, Socket, Type};
             let sock = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).map_err(|e| e.to_string())?;
             let _ = sock.set_reuse_address(true);
+            #[cfg(unix)]
+            let _ = sock.set_reuse_port(true);
             let _ = sock.set_broadcast(true);
-            let addr: SocketAddr = (Ipv4Addr::UNSPECIFIED, udp_port).into();
+            let addr: SocketAddr = (Ipv4Addr::UNSPECIFIED, port).into();
             sock.bind(&addr.into()).map_err(|e| e.to_string())?;
             let u: UdpSocket = sock.into();
             let _ = u.set_read_timeout(Some(Duration::from_millis(500)));
-            u
+            Ok(u)
+        };
+        let udp = match udp_on(udp_port) {
+            Ok(u) => u,
+            Err(e) => {
+                crate::log(&format!("net: announce port {udp_port} busy ({e}); pets on this network may not find us"));
+                udp_on(0)?
+            }
         };
         let info = if server.is_empty() { None } else { link::parse(server) };
         let code = if !team_code.is_empty() { team_code.to_string() } else { info.as_ref().map(|i| i.team.clone()).unwrap_or_default() };
@@ -412,6 +425,9 @@ fn handle(sh: &Shared, d: Map<String, Value>, ip: Option<String>, via: &str, key
             let mut peers = sh.peers.lock().unwrap();
             new = !peers.contains_key(&src);
             let p = peers.entry(src.clone()).or_insert_with(|| Peer { id: src.clone(), ..Peer::default() });
+            if via == "server" {
+                p.server_seen = now();
+            }
             if via == "lan" || p.via != "lan" || now() - p.seen > OFFLINE_AFTER {
                 p.via = via.to_string();
                 if let Some(ip) = &ip {

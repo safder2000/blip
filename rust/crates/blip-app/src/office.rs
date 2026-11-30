@@ -221,10 +221,16 @@ pub fn server_status(app: &App) -> (String, Color) {
     if app.cfg.str("server").is_empty() {
         return ("Not connected. Your pet only meets pets on this network.".into(), t.muted);
     }
+    if app.office.net.is_none() {
+        if let Some(e) = &app.office.error {
+            return (format!("Can't start the network: {e}"), t.danger);
+        }
+    }
     let (state, detail) = app.office.net.as_ref().map(|n| n.server_state()).unwrap_or(("off".into(), String::new()));
     match state.as_str() {
         "connected" => {
-            let n = peers(app).iter().filter(|p| p.via == "server").count();
+            // everyone reachable through the server, including people who are on this network too
+            let n = peers(app).iter().filter(|p| p.via == "server" || blip_core::now() - p.server_seen < crate::net::OFFLINE_AFTER).count();
             let host = blip_proto::link::parse(app.cfg.str("server")).map(|l| l.host).unwrap_or_else(|| "server".into());
             (format!("Connected to {host}  \u{b7}  {n} teammate{} online", if n == 1 { "" } else { "s" }), t.ok)
         }
