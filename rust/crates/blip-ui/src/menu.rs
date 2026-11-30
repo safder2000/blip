@@ -154,7 +154,7 @@ impl Menu {
                 Item::Section { .. } => sc(s, 24.0),
                 Item::Person(_) => sc(s, 34.0),
                 Item::Tools(_) => sc(s, 40.0),
-                Item::Media(_) => sc(s, 34.0),
+                Item::Media(_) => sc(s, 36.0),
                 _ => sc(s, 30.0),
             };
             rows.push((yy, yy + h));
@@ -191,14 +191,14 @@ impl Menu {
         let Item::Media(tools) = &self.items[i] else { return vec![] };
         let (s, p) = (self.s, self.p);
         let gap = sc(s, 4.0);
-        let (bw, mid) = (sc(s, 30.0), sc(s, 40.0));
+        let (bw, mid) = (sc(s, 36.0), sc(s, 50.0));
         let widths: Vec<i32> = (0..tools.len()).map(|k| if k == 1 && tools.len() == 3 { mid } else { bw }).collect();
         let total: i32 = widths.iter().sum::<i32>() + gap * (widths.len() as i32 - 1);
         let mut x = self.w - p - sc(s, 10.0) - total;
         widths
             .iter()
             .map(|w| {
-                let r = (x, y0 + sc(s, 4.0), x + w, y1 - sc(s, 4.0));
+                let r = (x, y0 + sc(s, 3.0), x + w, y1 - sc(s, 3.0));
                 x += w + gap;
                 r
             })
@@ -444,19 +444,16 @@ impl Menu {
                     fonts.draw(cv, ix + sc(s, 24.0), cy, "Music", fs(BODY), false, t.ink);
                     for (k, r) in self.media_rects(i).into_iter().enumerate() {
                         let hov = self.hover == Some(Hit::Tool(i, k));
-                        cv.pixel_box(r.0, r.1, r.2, r.3, p, if hov { t.accent_soft } else { t.tile });
-                        let col = if hov { t.accent } else { t.ink };
-                        let gw = pixfont::text_width("x", ip);
-                        let gy = (r.1 + r.3 - 7 * ip) / 2;
-                        if tools[k].icon == "playpause" {
-                            // play and pause side by side
-                            let both = 2 * gw + sc(s, 3.0);
-                            let sx = (r.0 + r.2 - both) / 2;
-                            cv.icon(sx, gy, "playtri", ip, col);
-                            cv.icon(sx + gw + sc(s, 3.0), gy, "pause", ip, col);
-                        } else {
-                            cv.icon((r.0 + r.2 - gw) / 2, gy, tools[k].icon, ip, col);
-                        }
+                        let main = tools[k].icon == "playpause";
+                        // play / pause stands out; previous and next sit quietly beside it
+                        let (fill, col) = match (main, hov) {
+                            (true, false) => (t.accent, t.on_accent),
+                            (true, true) => (mix(t.accent, 0xffffff, 0.85), t.on_accent),
+                            (false, false) => (t.tile, t.ink),
+                            (false, true) => (t.accent_soft, t.accent),
+                        };
+                        cv.pixel_box(r.0, r.1, r.2, r.3, p, fill);
+                        media_icon(cv, tools[k].icon, (r.0 + r.2) / 2, (r.1 + r.3) / 2, ip, col);
                     }
                 }
                 Item::Person(pr) => self.draw_person(cv, t, fonts, i, pr),
@@ -572,4 +569,25 @@ fn mix(a: Color, b: Color, t: f64) -> Color {
     let ch = |c: Color, sh: u32| ((c >> sh) & 255) as f64;
     let m = |sh: u32| ((ch(a, sh) * t + ch(b, sh) * (1.0 - t)).round() as u32) << sh;
     m(16) | m(8) | m(0)
+}
+
+/// The music buttons' pictures, drawn cell by cell (`u` px a cell), centred on (cx, cy):
+/// previous |<, play/pause >||, next >|.
+fn media_icon(cv: &mut Canvas, kind: &str, cx: i32, cy: i32, u: i32, col: Color) {
+    // each picture as rows of cells, 7 high: a bar and a triangle, or a triangle and two bars
+    let rows: [&str; 7] = match kind {
+        "prev" => ["#....#", "#...##", "#..###", "#.####", "#..###", "#...##", "#....#"],
+        "next" => ["#....#", "##...#", "###..#", "####.#", "###..#", "##...#", "#....#"],
+        _ => ["#....#.#", "##...#.#", "###..#.#", "####.#.#", "###..#.#", "##...#.#", "#....#.#"],
+    };
+    let w = rows.iter().map(|r| r.len()).max().unwrap_or(0) as i32;
+    let (x0, y0) = (cx - w * u / 2, cy - 7 * u / 2);
+    for (ry, row) in rows.iter().enumerate() {
+        for (rx, ch) in row.chars().enumerate() {
+            if ch == '#' {
+                let (x, y) = (x0 + rx as i32 * u, y0 + ry as i32 * u);
+                cv.rect(x, y, x + u, y + u, col);
+            }
+        }
+    }
 }
