@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/blip-proto", "crates/blip-server", "crates/blip-pet", "crates/blip-core", "crates/blip-ui", "crates/blip-app", "crates/blip-p2p"]
 
 [workspace.package]
-version = "0.13.1"
+version = "0.13.2"
 edition = "2021"
 license = "MIT"
 

@@ -292,6 +292,7 @@ impl Windows {
         while i < self.open.len() {
             if self.open[i].win.closed {
                 let o = self.open.remove(i);
+                crate::log(&format!("window closed: {}", o.name));
                 if let Page::Welcome(w) = &o.page {
                     finish_welcome(app, el, w);
                 }
@@ -459,10 +460,7 @@ fn page_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, page: &m
         Page::NewPet(p) => new_pet_ui(ui, t, app, p),
         Page::Trade(p) => trade_ui(ui, t, app, el, p),
         Page::Ask(p) => ask_ui(ui, t, app, el, p),
-        Page::Chat(p) => {
-            crate::chat_ui::chat_ui(ui, t, app, el, p);
-            false
-        }
+        Page::Chat(p) => crate::chat_ui::chat_ui(ui, t, app, el, p),
         Page::Photo(p) => crate::chat_ui::photo_ui(ui, t, app, p),
     }
 }

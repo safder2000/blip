@@ -146,7 +146,8 @@ fn same_day(a: f64, b: f64) -> bool {
 }
 
 // ---------------------------------------------------------------- chat window
-pub fn chat_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &mut ChatPage) {
+/// True = close the window (something was sent from the small window: it's for quick messages).
+pub fn chat_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &mut ChatPage) -> bool {
     let peer = app.office.net.as_ref().and_then(|n| n.peer(&s.pid)).filter(|_| crate::office::peers(app).iter().any(|p| p.id == s.pid));
     if let Some(p) = &peer {
         if !p.name.is_empty() {
@@ -210,14 +211,16 @@ pub fn chat_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &
             gui::colored(ui, n, t.danger, 12.0);
         }
         staged_row(ui, t, app, s, &staged);
-        composer(ui, t, app, el, s, peer.is_some());
+        if composer(ui, t, app, el, s, peer.is_some()) {
+            return true;
+        }
         // size the window to what's in it
         let want = COMPACT.1 + if staged.is_empty() { 0.0 } else { 62.0 } + if note.is_some() { 20.0 } else { 0.0 } - if lines.iter().any(|l| l.kind != "call") { 0.0 } else { 22.0 };
         if (want - s.shown_h).abs() > 1.0 {
             s.shown_h = want;
             s.want_size = Some((COMPACT.0, want));
         }
-        return;
+        return false;
     }
     if (s.shown_h - EXPANDED.1).abs() > 1.0 {
         s.shown_h = EXPANDED.1;
@@ -277,6 +280,7 @@ pub fn chat_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &
     ui.add_space(6.0);
     staged_row(ui, t, app, s, &staged);
     composer(ui, t, app, el, s, peer.is_some());
+    false
 }
 
 /// What's waiting to go out with Send: small previews or file names, each with an x.
@@ -572,8 +576,10 @@ fn voice_bars(ui: &mut Ui, t: &Theme, mid: &str, fill: Option<f32>, dim: bool) {
     }
 }
 
-fn composer(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &mut ChatPage, online: bool) {
+/// The composer; true when something was sent.
+fn composer(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &mut ChatPage, online: bool) -> bool {
     let recording = app.office.chat.rec.as_ref().map(|r| (r.pid == s.pid, r.secs(), r.level()));
+    let mut sent = false;
     ui.horizontal(|ui| {
         if let Some((true, secs, level)) = recording {
             // recording: red dot, time, level, cancel / send
@@ -585,6 +591,7 @@ fn composer(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &mut
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if gui::button(ui, t, "Send", Some("send"), Kind::Primary, true, online).clicked() {
                     app.run(el, &format!("chat:rec-send:{}", s.pid));
+                    sent = true;
                 }
                 if gui::button(ui, t, "Cancel", None, Kind::Soft, true, true).clicked() {
                     app.run(el, &format!("chat:rec-cancel:{}", s.pid));
@@ -626,8 +633,10 @@ fn composer(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &mut
                 s.thumbs.retain(|k, _| !k.starts_with("staged-"));
             }
             s.focus = true;
+            sent = true;
         }
     });
+    sent
 }
 
 // ---------------------------------------------------------------- photo viewer

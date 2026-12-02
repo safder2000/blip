@@ -25,7 +25,9 @@ call one person. (P2P transport for teams outside the office: `docs/p2p.md`.)
 One window per buddy (title: their name). **Small by default** (460 × 172): their pet, name,
 status, the last line, the composer, and **Chat** to open the whole conversation (460 × 620,
 **Less** goes back). It opens full by itself only when there's something unread. The window keeps
-its bottom edge where it is when it grows, so it never jumps off the pet.
+its bottom edge where it is when it grows, so it never jumps off the pet. Sending from the small window
+(a note, photos/files, a voice note) closes it, like the old quick message box; the full view stays
+open.
 
 ```
 ┌──────────────────────────────────────┐
