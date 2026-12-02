@@ -104,7 +104,7 @@ pub fn start(app: &mut App) {
     let server = app.cfg.str("server").to_string();
     let team = blip_proto::link::team_for(&server, app.cfg.str("team"));
     let pass = if app.cfg.str("passphrase").is_empty() { DEFAULT_GROUP.to_string() } else { app.cfg.str("passphrase").to_string() };
-    match Net::start(app.cfg.str("node_id"), profile(app), &pass, &server, &team, app.cfg.str("manual_peers")) {
+    match Net::start(app.cfg.str("node_id"), profile(app), &pass, &server, &team, app.cfg.str("manual_peers"), app.cfg.str("p2p_code")) {
         Ok(n) => app.office.net = Some(n),
         Err(e) => app.office.error = Some(e),
     }
@@ -192,7 +192,9 @@ pub fn status(app: &App) -> (String, Color) {
     let Some(n) = &app.office.net else {
         return (format!("Network problem: {}", app.office.error.clone().unwrap_or_default()), t.danger);
     };
-    let k = n.online().len();
+    let online = n.online();
+    let near = online.iter().filter(|p| p.via == "lan").count();
+    let far = online.len() - near;
     let (state, _) = n.server_state();
     let srv = match state.as_str() {
         "connected" => "  - online",
@@ -200,7 +202,11 @@ pub fn status(app: &App) -> (String, Color) {
         "error" => "  - server not reachable",
         _ => "",
     };
-    (format!("{k} pet{} nearby{srv}", if k == 1 { "" } else { "s" }), if k > 0 { t.ok } else { t.warn })
+    let mut text = format!("{near} pet{} nearby", if near == 1 { "" } else { "s" });
+    if far > 0 {
+        text += &format!(", {far} remote");
+    }
+    (format!("{text}{srv}"), if online.is_empty() { t.warn } else { t.ok })
 }
 
 pub fn server_status(app: &App) -> (String, Color) {
@@ -227,6 +233,22 @@ pub fn server_status(app: &App) -> (String, Color) {
     }
 }
 
+/// The team code's line in Settings.
+pub fn p2p_status(app: &App) -> (String, Color) {
+    let t = &app.theme;
+    let Some((state, n)) = app.office.net.as_ref().and_then(|n| n.p2p_state()) else {
+        return if app.cfg.bool("network") { ("Starting\u{2026}".into(), t.warn) } else { ("Office network is off.".into(), t.muted) };
+    };
+    if let Some(e) = state.strip_prefix("error: ") {
+        return (format!("Can't reach the meeting point ({e}). Trying again\u{2026}"), t.danger);
+    }
+    match state.as_str() {
+        "starting" => ("Starting\u{2026}".into(), t.warn),
+        _ if n > 0 => (format!("Connected  \u{b7}  {n} teammate{} on a direct line", if n == 1 { "" } else { "s" }), t.ok),
+        _ => ("Waiting for teammates to come online\u{2026}".into(), t.warn),
+    }
+}
+
 pub fn this_pc() -> String {
     let host = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
@@ -248,8 +270,10 @@ pub fn menu_items(app: &App) -> Vec<Item> {
         format!("{new} new")
     } else if ps.is_empty() {
         "nobody nearby".into()
-    } else {
+    } else if ps.iter().all(|p| p.via == "lan") {
         format!("{} nearby", ps.len())
+    } else {
+        format!("{} online", ps.len())
     };
     let mut items = vec![Item::Section {
         title: "Office".into(),
@@ -263,7 +287,7 @@ pub fn menu_items(app: &App) -> Vec<Item> {
             palette: p.palette.clone(),
             stage: p.stage.clone(),
             busy: p.status == "busy",
-            internet: p.via == "server",
+            internet: p.via != "lan",
             call_cmd: format!("call:{}", p.id),
             msg_cmd: format!("compose:{}", p.id),
             unread: crate::chat::unread(app, Some(&p.id)) as u32,
@@ -316,6 +340,20 @@ pub fn run(app: &mut App, el: &ActiveEventLoop, cmd: &str) {
             }
         }
         ["net", "restart"] => app.office.restart_at = Some(blip_core::now() + 0.6),
+        ["p2p", "code", code] => {
+            // set or (empty) leave the team code, then restart the network with it
+            let code = code.trim().to_lowercase();
+            if code.is_empty() || blip_p2p::code::strong(&code) {
+                app.cfg.set("p2p_code", json!(code));
+                app.office.restart_at = Some(blip_core::now() + 0.3);
+                app.windows_dirty = true;
+            }
+        }
+        ["p2p", "code"] => {
+            app.cfg.set("p2p_code", json!(""));
+            app.office.restart_at = Some(blip_core::now() + 0.3);
+            app.windows_dirty = true;
+        }
         ["inbox", "clear"] => crate::chat::clear(app, None),
         ["call", pid] => call(app, el, pid),
         ["compose", pid] => {
@@ -342,6 +380,12 @@ pub fn run(app: &mut App, el: &ActiveEventLoop, cmd: &str) {
                 if *why == "timeout" {
                     card(app, el, "", "No answer", &format!("{name} didn't pick up."), vec![("Message", format!("compose:{pid}")), ("OK", String::new())], Some(30.0), "", "phone", "call");
                 }
+            }
+        }
+        ["answer", "any", code] => {
+            // test hook: answer whatever call is ringing
+            if let Some(cid) = app.office.calls_in.keys().next().cloned() {
+                answer(app, el, &cid, code);
             }
         }
         ["answer", cid, code] => answer(app, el, cid, code),

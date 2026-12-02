@@ -420,7 +420,7 @@ pub fn can_call(app: &App, pid: &str) -> bool {
         return false;
     }
     let p = app.office.net.as_ref().and_then(|n| n.peer(pid));
-    p.map_or(false, |p| p.voice && (p.via == "lan" || p.via == "server"))
+    p.map_or(false, |p| p.voice && matches!(p.via.as_str(), "lan" | "server" | "p2p"))
 }
 
 fn new_nonce() -> String {
@@ -437,11 +437,21 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn start(app: &mut App, el: &ActiveEventLoop, pid: &str, name: &str, cid: &str, role: u8, nonce: &str, peer: Option<SocketAddr>, server: bool, codec: &str) -> Option<u16> {
+/// `route`: "lan" (UDP straight to them), "server" or "p2p" (the direct path of the team code).
+fn start(app: &mut App, el: &ActiveEventLoop, pid: &str, name: &str, cid: &str, role: u8, nonce: &str, peer: Option<SocketAddr>, route: &str, codec: &str) -> Option<u16> {
     let net = app.office.net.as_ref()?;
-    let gkey = if server { net.team_key()? } else { net.lan_key() };
+    let server = route != "lan";
+    let gkey = match route {
+        "server" => net.team_key()?,
+        "p2p" => net.p2p_voice_key()?,
+        _ => net.lan_key(),
+    };
     let keys = proto::session_keys(&gkey, cid, &unhex(nonce)?);
-    let transport = if server { Some(net.voice_sender(pid)) } else { None };
+    let transport = match route {
+        "server" => Some(net.voice_sender(pid)),
+        "p2p" => Some(net.voice_sender_p2p(pid)),
+        _ => None,
+    };
     let sess = match Session::start(keys, role, peer, transport, codec) {
         Ok(s) => {
             if server {
@@ -464,7 +474,7 @@ fn start(app: &mut App, el: &ActiveEventLoop, pid: &str, name: &str, cid: &str, 
         Some(e) => format!("\nCouldn't open your microphone: {e}"),
         None => "\nTip: a headset stops echo.".to_string(),
     };
-    crate::log(&format!("voice start role={role} server={server} codec={codec} audio_error={:?}", sess.error));
+    crate::log(&format!("voice start role={role} route={route} codec={codec} audio_error={:?}", sess.error));
     app.voice.call = Some(Call { cid: cid.to_string(), peer: pid.to_string(), sess, note: note.clone(), shown: String::new() });
     crate::office::log(app, if role == 1 { "in" } else { "out" }, pid, name, "\u{1F3A7} voice call");
     let now = app.now();
@@ -493,14 +503,15 @@ fn start(app: &mut App, el: &ActiveEventLoop, pid: &str, name: &str, cid: &str, 
 pub fn answer(app: &mut App, el: &ActiveEventLoop, src: &str, name: &str, cid: &str) {
     let nonce = new_nonce();
     let Some(p) = app.office.net.as_ref().and_then(|n| n.peer(src)) else { return };
-    let info = if p.via == "server" {
+    let info = if p.via == "server" || p.via == "p2p" {
         let codec = if p.opus && opus_ok() { "opus" } else { "pcm" };
-        if start(app, el, src, name, cid, 1, &nonce, None, true, codec).is_none() {
+        let route = p.via.clone();
+        if start(app, el, src, name, cid, 1, &nonce, None, &route, codec).is_none() {
             return;
         }
-        json!({"nonce": nonce, "route": "server", "codec": codec})
+        json!({"nonce": nonce, "route": route, "codec": codec})
     } else {
-        let Some(port) = start(app, el, src, name, cid, 1, &nonce, None, false, "pcm") else { return };
+        let Some(port) = start(app, el, src, name, cid, 1, &nonce, None, "lan", "pcm") else { return };
         json!({"port": port, "nonce": nonce})
     };
     crate::office::send(app, src, "call_reply", json!({"call_id": cid, "text": "Talking", "voice": info}));
@@ -521,13 +532,15 @@ pub fn start_from_reply(app: &mut App, el: &ActiveEventLoop, src: &str, name: &s
         Some("opus") if opus_ok() => "opus",
         _ => "pcm",
     };
-    if v.get("route").and_then(Value::as_str) == Some("server") {
-        return start(app, el, src, name, cid, 0, &nonce, None, true, codec).is_some();
+    match v.get("route").and_then(Value::as_str) {
+        Some("server") => return start(app, el, src, name, cid, 0, &nonce, None, "server", codec).is_some(),
+        Some("p2p") => return start(app, el, src, name, cid, 0, &nonce, None, "p2p", codec).is_some(),
+        _ => {}
     }
     if !p.ip.is_empty() && port > 0 {
         let addr: Option<SocketAddr> = format!("{}:{port}", p.ip).parse().ok();
         if let Some(a) = addr {
-            return start(app, el, src, name, cid, 0, &nonce, Some(a), false, "pcm").is_some();
+            return start(app, el, src, name, cid, 0, &nonce, Some(a), "lan", "pcm").is_some();
         }
     }
     false

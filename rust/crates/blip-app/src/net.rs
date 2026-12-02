@@ -44,7 +44,7 @@ pub struct Peer {
     pub voice: bool,
     pub opus: bool,
     pub ip: String,
-    /// "lan" or "server"
+    /// "lan", "p2p" (a direct path through the team code) or "server"
     pub via: String,
     /// last heard through the server (also when it's on this network too)
     pub server_seen: f64,
@@ -82,7 +82,22 @@ struct Shared {
     to_server: Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>,
     /// the call in progress through the server: (peer, feed) - audio goes straight to it
     voice_sink: Mutex<Option<VoiceSink>>,
+    /// direct paths to teammates anywhere (docs/p2p.md), when a team code is set
+    p2p: Option<blip_p2p::engine::Engine>,
 }
+
+/// How good a way to reach a pet is: the office network, then a direct path, then the server.
+fn rank(via: &str) -> u8 {
+    match via {
+        "lan" => 3,
+        "p2p" => 2,
+        "server" => 1,
+        _ => 0,
+    }
+}
+
+const P2P_ENV: &str = "blip env v1";
+const P2P_VOICE: &str = "blip voice v1";
 
 type VoiceSink = (String, Box<dyn Fn(&[u8]) + Send + Sync>);
 
@@ -153,7 +168,7 @@ fn s(v: Option<&Value>) -> String {
 
 impl Net {
     /// Start listening and announcing. `server`/`team` as in config ("" = LAN only).
-    pub fn start(node_id: &str, profile: Map<String, Value>, passphrase: &str, server: &str, team_code: &str, manual: &str) -> Result<Net, String> {
+    pub fn start(node_id: &str, profile: Map<String, Value>, passphrase: &str, server: &str, team_code: &str, manual: &str, p2p_code: &str) -> Result<Net, String> {
         let udp_port = port_env("BLIP_UDP_PORT", UDP_PORT);
         let want_tcp = port_env("BLIP_TCP_PORT", TCP_PORT);
         let tcp = TcpListener::bind(("0.0.0.0", want_tcp)).or_else(|_| TcpListener::bind("0.0.0.0:0")).map_err(|e| e.to_string())?;
@@ -185,6 +200,20 @@ impl Net {
         let tkey = (!code.is_empty()).then(|| team::team_key(&code));
         let room = tkey.as_ref().map(|k| team::room_id(k)).unwrap_or_default();
         let (tx, rx) = channel();
+        let (p2p, p2p_rx) = if p2p_code.trim().is_empty() {
+            (None, None)
+        } else {
+            use blip_p2p::defaults;
+            let (e, r) = blip_p2p::engine::Engine::start(blip_p2p::engine::Config {
+                code: p2p_code.to_string(),
+                pid: node_id.to_string(),
+                url: defaults::URL.into(),
+                key: defaults::KEY.into(),
+                stun: defaults::STUN.iter().map(|s| s.to_string()).collect(),
+                no_lan: std::env::var_os("BLIP_P2P_NO_LAN").is_some(),
+            });
+            (Some(e), Some(r))
+        };
         let sh = Arc::new(Shared {
             id: node_id.to_string(),
             key: envelope::key_from_passphrase(passphrase),
@@ -204,7 +233,12 @@ impl Net {
             server: Mutex::new(("off".into(), String::new())),
             to_server: Mutex::new(None),
             voice_sink: Mutex::new(None),
+            p2p,
         });
+        if let Some(r) = p2p_rx {
+            let sh = sh.clone();
+            std::thread::spawn(move || p2p_loop(sh, r));
+        }
         {
             let sh = sh.clone();
             std::thread::spawn(move || udp_loop(sh));
@@ -234,6 +268,9 @@ impl Net {
         server_send(sh, &env(sh, "bye", None, json!({})));
         sh.running.store(false, Ordering::SeqCst);
         *sh.to_server.lock().unwrap() = None;
+        if let Some(e) = &sh.p2p {
+            e.stop();
+        }
         announce_now(sh);
     }
 
@@ -263,6 +300,28 @@ impl Net {
 
     pub fn server_state(&self) -> (String, String) {
         self.sh.server.lock().unwrap().clone()
+    }
+
+    /// The team-code engine: (state, teammates with a direct path), None when no code is set.
+    /// state: starting | looking | connected:N | error: ...
+    pub fn p2p_state(&self) -> Option<(String, usize)> {
+        self.sh.p2p.as_ref().map(|e| (e.state(), e.peers().len()))
+    }
+
+    /// Call audio over the direct path.
+    pub fn voice_sender_p2p(&self, pid: &str) -> Box<dyn Fn(&[u8]) + Send + Sync> {
+        let sh = self.sh.clone();
+        let pid = pid.to_string();
+        Box::new(move |packet: &[u8]| {
+            if let Some(e) = &sh.p2p {
+                e.datagram(&pid, packet.to_vec());
+            }
+        })
+    }
+
+    /// The key call audio over a direct path is sealed with (from the team code).
+    pub fn p2p_voice_key(&self) -> Option<Vec<u8>> {
+        self.sh.p2p.as_ref().and_then(|e| e.subkey(P2P_VOICE)).map(|k| k.to_vec())
     }
 
     /// Send in the background; with a tag, a `Sent(tag, ok)` event follows.
@@ -312,6 +371,7 @@ impl Net {
     pub fn key_for(&self, pid: &str) -> Vec<u8> {
         match self.peer(pid) {
             Some(p) if p.via == "server" => self.sh.tkey.map(|k| k.to_vec()).unwrap_or_else(|| self.sh.key.to_vec()),
+            Some(p) if p.via == "p2p" => self.p2p_voice_key().unwrap_or_else(|| self.sh.key.to_vec()),
             _ => self.sh.key.to_vec(),
         }
     }
@@ -348,7 +408,78 @@ fn send_now(sh: &Shared, pid: &str, typ: &str, body: Value) -> bool {
             return true;
         }
     }
+    if p2p_send(sh, pid, typ, &e) {
+        return true;
+    }
     server_send(sh, &e)
+}
+
+/// Over the direct path, if there is one: the same envelope, signed with the team code's key.
+fn p2p_send(sh: &Shared, pid: &str, typ: &str, e: &Map<String, Value>) -> bool {
+    let Some(eng) = &sh.p2p else { return false };
+    if !eng.has_path(pid) {
+        return false;
+    }
+    let Some(k) = eng.subkey(P2P_ENV) else { return false };
+    let mut e = e.clone();
+    e.remove("sig");
+    let e = envelope::seal(&k, e);
+    let wait = if typ == "media_part" { 8 } else { 6 };
+    eng.send_wait(pid, Value::Object(e).to_string().into_bytes(), Duration::from_secs(wait))
+}
+
+/// What the team-code engine tells us.
+fn p2p_loop(sh: Arc<Shared>, rx: Receiver<blip_p2p::engine::Ev>) {
+    use blip_p2p::engine::Ev;
+    while let Ok(ev) = rx.recv() {
+        if !sh.running.load(Ordering::SeqCst) {
+            return;
+        }
+        match ev {
+            Ev::Log(s) => crate::log(&s),
+            Ev::State(s) => {
+                crate::log(&format!("p2p state: {s}"));
+                let _ = sh.events.send(NetEvent::Peers);
+            }
+            Ev::Up { pid, kind, addr } => {
+                crate::log(&format!("p2p up: {pid} ({kind} {addr})"));
+                let sh = sh.clone();
+                std::thread::spawn(move || {
+                    let h = hello(&sh, Some(&pid));
+                    p2p_send(&sh, &pid, "hello", &h);
+                });
+            }
+            Ev::Down(pid) => {
+                let mut peers = sh.peers.lock().unwrap();
+                if let Some(p) = peers.get_mut(&pid) {
+                    if p.via == "p2p" {
+                        if now() - p.server_seen < OFFLINE_AFTER {
+                            p.via = "server".into();
+                        } else {
+                            p.seen = 0.0;
+                        }
+                    }
+                }
+                drop(peers);
+                let _ = sh.events.send(NetEvent::Peers);
+            }
+            Ev::Data(_, bytes) => {
+                let Some(k) = sh.p2p.as_ref().and_then(|e| e.subkey(P2P_ENV)) else { continue };
+                if let Ok(Value::Object(d)) = serde_json::from_slice::<Value>(&bytes) {
+                    handle(&sh, d, None, "p2p", &k);
+                }
+            }
+            Ev::Datagram(pid, pkt) => {
+                let sink = sh.voice_sink.lock().unwrap();
+                match sink.as_ref() {
+                    Some((p, feed)) if *p == pid => feed(&pkt),
+                    _ => {
+                        let _ = sh.events.send(NetEvent::Voice(pid, pkt));
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Sends one message at a time from a background thread (see `Net::outbox`).
@@ -364,6 +495,9 @@ impl Outbox {
 
     /// Reached through the server (sends there are paced, the office network is acked instead).
     pub fn via_server(&self, pid: &str) -> bool {
+        if self.sh.p2p.as_ref().map_or(false, |e| e.has_path(pid)) {
+            return false;
+        }
         self.sh.peers.lock().unwrap().get(pid).map_or(true, |p| p.via != "lan" || p.ip.is_empty())
     }
 }
@@ -453,7 +587,7 @@ fn handle(sh: &Shared, d: Map<String, Value>, ip: Option<String>, via: &str, key
             if via == "server" {
                 p.server_seen = now();
             }
-            if via == "lan" || p.via != "lan" || now() - p.seen > OFFLINE_AFTER {
+            if rank(via) >= rank(&p.via) || now() - p.seen > OFFLINE_AFTER {
                 p.via = via.to_string();
                 if let Some(ip) = &ip {
                     p.ip = ip.clone();
@@ -491,6 +625,7 @@ fn handle(sh: &Shared, d: Map<String, Value>, ip: Option<String>, via: &str, key
             let reply = hello(sh, Some(&src));
             match (via, &ip) {
                 ("lan", Some(ip)) => send_udp(sh, &reply, ip),
+                ("p2p", _) => {}
                 _ => {
                     server_send(sh, &reply);
                 }
@@ -556,6 +691,16 @@ fn announce_loop(sh: Arc<Shared>) {
         send_udp_all(&sh, &h);
         if sh.to_server.lock().unwrap().is_some() {
             server_send(&sh, &hello(&sh, None));
+        }
+        // teammates on a direct path hear our hello that way too (keeps them listed as online)
+        if let Some(e) = &sh.p2p {
+            for p in e.peers() {
+                let sh = sh.clone();
+                std::thread::spawn(move || {
+                    let h = hello(&sh, Some(&p.pid));
+                    p2p_send(&sh, &p.pid, "hello", &h);
+                });
+            }
         }
         let (m, cv) = &sh.wake;
         let mut woke = m.lock().unwrap();

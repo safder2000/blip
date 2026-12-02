@@ -24,6 +24,7 @@ pub fn normalize(code: &str) -> String {
 
 #[derive(Clone)]
 pub struct TeamKeys {
+    master: [u8; 32],
     seal: [u8; 32],
     /// 32 hex chars; the only thing about the team the rendezvous ever sees
     pub room: String,
@@ -46,7 +47,16 @@ impl TeamKeys {
         hk.expand(b"blip-p2p seal v1", &mut seal).expect("hkdf");
         let mut room = [0u8; 16];
         hk.expand(b"blip-p2p room v1", &mut room).expect("hkdf");
-        TeamKeys { seal, room: blip_proto::hex_of(&room) }
+        TeamKeys { master, seal, room: blip_proto::hex_of(&room) }
+    }
+
+    /// Another key for one purpose (e.g. "blip env v1" signs Blip's messages, "blip voice v1"
+    /// seals call audio), so no key is ever used for two things.
+    pub fn subkey(&self, label: &str) -> [u8; 32] {
+        let hk = hkdf::Hkdf::<sha2::Sha256>::new(None, &self.master);
+        let mut k = [0u8; 32];
+        hk.expand(label.as_bytes(), &mut k).expect("hkdf");
+        k
     }
 
     /// Encrypt + authenticate `v` for the team. `kind` is bound in (a candidate box can't be

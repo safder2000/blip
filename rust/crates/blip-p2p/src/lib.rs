@@ -8,9 +8,18 @@
 
 pub mod code;
 pub mod crypto;
+pub mod engine;
 pub mod guard;
 pub mod rendezvous;
 pub mod stun;
+
+/// Where the rendezvous lives until the signed `servers.json` (docs/p2p.md) takes over.
+/// The publishable key is public by design: the project has no tables, Realtime only.
+pub mod defaults {
+    pub const URL: &str = "https://vfjofhrzsovkwdqbnnun.supabase.co";
+    pub const KEY: &str = "sb_publishable_vrIiA06KhLZrJZ30w9rltg_ruOxDvMC";
+    pub const STUN: [&str; 2] = ["stun.cloudflare.com:3478", "stun.l.google.com:19302"];
+}
 
 use std::net::{IpAddr, SocketAddr};
 

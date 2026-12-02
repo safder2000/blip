@@ -457,6 +457,7 @@ version = "0.12.4"
 dependencies = [
  "base64",
  "blip-core",
+ "blip-p2p",
  "blip-pet",
  "blip-proto",
  "blip-ui",

@@ -21,6 +21,7 @@ blip-pet = { path = "../blip-pet" }
 blip-ui = { path = "../blip-ui" }
 blip-core = { path = "../blip-core" }
 blip-proto = { path = "../blip-proto" }
+blip-p2p = { path = "../blip-p2p" }
 chrono = "0.4"
 base64.workspace = true
 socket2 = { version = "0.5", features = ["all"] }

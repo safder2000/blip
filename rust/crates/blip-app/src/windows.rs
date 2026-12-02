@@ -99,6 +99,9 @@ struct SettingsPage {
     bc_morning: String,
     /// the shop's last "can't buy that" message
     shop_err: String,
+    /// the team code being typed, and a short note under it
+    p2p_input: String,
+    p2p_note: Option<(String, Color, f64)>,
 }
 
 struct NotesPage {
@@ -315,6 +318,8 @@ impl Windows {
                     bc_secret: app.cfg.str("bc_client_secret").to_string(),
                     bc_morning: app.cfg.str("bc_morning").to_string(),
                     shop_err: String::new(),
+                    p2p_input: String::new(),
+                    p2p_note: None,
                 });
                 ("Settings", (760.0, 660.0), Page::Settings(p))
             }
@@ -897,6 +902,62 @@ fn set_server(app: &mut App, el: &ActiveEventLoop, s: &mut SettingsPage) {
     app.run(el, "net:restart");
 }
 
+/// The team code (docs/p2p.md): one person makes it, everyone else types it. No server.
+fn team_code_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &mut SettingsPage) {
+    let now = blip_core::now();
+    let code = app.cfg.str("p2p_code").to_string();
+    if code.is_empty() {
+        gui::muted(ui, t, "For teammates in another office or at home. One of you makes a team code, everyone else types it in. No server to set up: messages and calls go straight between your PCs, locked with the code.");
+        ui.add_space(10.0);
+        if gui::button(ui, t, "Make a team code", Some("plus"), Kind::Primary, false, true).clicked() {
+            app.run(el, &format!("p2p:code:{}", blip_p2p::code::generate()));
+            s.p2p_note = Some(("Share this code with your team. Anyone who types it joins.".into(), t.ok, now + 8.0));
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 90.0).max(120.0);
+            let r = gui::field(ui, &mut s.p2p_input, w, "Have a code? Type it here", false);
+            let go = gui::enter_pressed(ui, &r) | gui::button(ui, t, "Join", None, Kind::Soft, true, !s.p2p_input.trim().is_empty()).clicked();
+            if go {
+                let typed = s.p2p_input.trim().to_lowercase();
+                if blip_p2p::code::strong(&typed) {
+                    app.run(el, &format!("p2p:code:{typed}"));
+                    s.p2p_input.clear();
+                    s.p2p_note = Some(("Joined. Teammates show up as they come online.".into(), t.ok, now + 6.0));
+                } else {
+                    s.p2p_note = Some(("That code is too short. Ask your team for theirs (it looks like otter-maple-river-cloud-482913).".into(), t.danger, now + 8.0));
+                }
+            }
+        });
+    } else {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&code).family(egui::FontFamily::Name("bold".into())).size(15.0).color(c(t.ink)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if gui::button(ui, t, "Leave", Some("x"), Kind::Ghost, true, true).clicked() {
+                    app.run(el, "p2p:code:");
+                    s.p2p_note = None;
+                }
+                if gui::button(ui, t, "Copy", Some("open"), Kind::Soft, true, true).clicked() {
+                    ui.ctx().copy_text(code.clone());
+                    s.p2p_note = Some(("Copied. Anyone who types it joins your team.".into(), t.ok, now + 4.0));
+                }
+            });
+        });
+        ui.add_space(6.0);
+        let (text, col) = office::p2p_status(app);
+        ui.horizontal(|ui| {
+            gui::dot(ui, col, 8.0);
+            gui::colored(ui, &text, col, 12.5);
+        });
+    }
+    if let Some((m, col, until)) = &s.p2p_note {
+        if *until > now {
+            ui.add_space(6.0);
+            gui::colored(ui, m, *col, 12.5);
+        }
+    }
+}
+
 fn t_danger(app: &App) -> Color {
     app.theme.danger
 }
@@ -949,6 +1010,8 @@ fn page_office(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &
             });
         }
     });
+    gui::section(ui, t, "Team anywhere");
+    gui::card(ui, t, 14, |ui| team_code_ui(ui, t, app, el, s));
     gui::section(ui, t, "Online server (optional)");
     gui::card(ui, t, 14, |ui| {
         gui::muted(ui, t, "Talk to teammates anywhere: paste the invite link someone shared, or type a server's IP and port. Messages and calls are encrypted end to end; the server can't read them.");
@@ -1357,7 +1420,7 @@ fn buddies_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &m
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             gui::bold(ui, &p.name);
-                            if p.via == "server" {
+                            if p.via != "lan" {
                                 gui::icon(ui, "globe", gui::px(ui, 1.6), c(blip_ui::menu::NET_BLUE));
                             }
                         });
