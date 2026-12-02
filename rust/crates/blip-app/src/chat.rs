@@ -1,5 +1,6 @@
 //! Chat with one buddy at a time (docs/chat.md): the lines, unread counts, and voice notes,
-//! photos and files sent in small parts over the office network or the Blip server.
+//! photos and files sent in small parts over the office network, a direct path or the server.
+//! Photos and files are staged first (picked, dropped or pasted) and go out on Send.
 //! Lines live in `inbox.json` (the old inbox, with a few new fields) for 7 days.
 
 use std::collections::{HashMap, HashSet};
@@ -29,6 +30,8 @@ const KEEP_LINES: usize = 300;
 const MEDIA_SECS: f64 = 86400.0;
 const STALL_SECS: f64 = 120.0;
 const PHOTO_EXT: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+const VIDEO_EXT: [&str; 8] = ["mp4", "mov", "webm", "mkv", "avi", "m4v", "wmv", "3gp"];
+const MAX_STAGED: usize = 10;
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
 /// One line of a chat, read from its JSON.
@@ -106,6 +109,21 @@ pub fn is_photo(name: &str) -> bool {
     PHOTO_EXT.contains(&ext.as_str())
 }
 
+pub fn is_video(name: &str) -> bool {
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    VIDEO_EXT.contains(&ext.as_str())
+}
+
+/// A photo or file waiting above the composer until Send.
+#[derive(Clone)]
+pub struct Staged {
+    pub id: String,
+    pub name: String,
+    /// photo | file
+    pub kind: String,
+    pub data: Arc<Vec<u8>>,
+}
+
 fn new_id() -> String {
     blip_core::Rng::new().hex(16)
 }
@@ -145,10 +163,14 @@ pub struct Chat {
     /// (chat, text) - a short note shown above that chat's composer ("Photos up to 5 MB")
     pub note: Option<(String, String)>,
     /// a file dialog that's open: (chat, the picked file arrives here)
-    pick: Option<(String, Receiver<Option<PathBuf>>)>,
+    pick: Option<(String, Receiver<Option<Vec<PathBuf>>>)>,
     pub playing: Option<Player>,
     /// chats on screen right now (set by the windows every frame)
     pub viewing: HashSet<String>,
+    /// what's staged in each chat, waiting for Send
+    pub drafts: HashMap<String, Vec<Staged>>,
+    /// test hook: chats to flip between small and full (chat:expand:<pid>)
+    pub expand: HashSet<String>,
     next_sweep: f64,
 }
 
@@ -168,11 +190,13 @@ impl Chat {
             pick: None,
             playing: None,
             viewing: HashSet::new(),
+            drafts: HashMap::new(),
+            expand: HashSet::new(),
             next_sweep: 0.0,
         }
     }
 
-    fn file(&self, mid: &str) -> PathBuf {
+    pub fn file(&self, mid: &str) -> PathBuf {
         self.dir.join(format!("{}.bin", mid.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>()))
     }
 
@@ -484,8 +508,8 @@ pub fn send_text(app: &mut App, pid: &str, text: &str) {
     }
 }
 
-/// A file picked or dropped on a chat: a photo if it looks like one, else a file.
-pub fn send_path(app: &mut App, pid: &str, path: &Path) -> Result<(), String> {
+/// A file picked, dropped or pasted on a chat: staged (a photo if it looks like one), sent on Send.
+pub fn stage_path(app: &mut App, pid: &str, path: &Path) -> Result<(), String> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
     let meta = std::fs::metadata(path).map_err(|_| "Can't read that file.".to_string())?;
     if meta.is_dir() {
@@ -499,8 +523,85 @@ pub fn send_path(app: &mut App, pid: &str, path: &Path) -> Result<(), String> {
         return Err("That file is empty.".into());
     }
     let data = std::fs::read(path).map_err(|_| "Can't read that file.".to_string())?;
-    send_media(app, pid, kind, &name, data, 0.0);
+    stage_bytes(app, pid, &name, data)
+}
+
+pub fn stage_bytes(app: &mut App, pid: &str, name: &str, data: Vec<u8>) -> Result<(), String> {
+    let kind = if is_photo(name) { "photo" } else { "file" };
+    if data.len() as u64 > limit(kind) {
+        return Err(if kind == "photo" { "Photos up to 5 MB.".into() } else { "Files up to 10 MB.".into() });
+    }
+    let d = app.office.chat.drafts.entry(pid.to_string()).or_default();
+    if d.len() >= MAX_STAGED {
+        return Err(format!("Up to {MAX_STAGED} at a time."));
+    }
+    d.push(Staged { id: new_id(), name: safe_name(name), kind: kind.into(), data: Arc::new(data) });
+    app.windows_dirty = true;
     Ok(())
+}
+
+pub fn unstage(app: &mut App, pid: &str, id: &str) {
+    if let Some(d) = app.office.chat.drafts.get_mut(pid) {
+        d.retain(|s| s.id != id);
+    }
+    app.windows_dirty = true;
+}
+
+/// Send what's staged in this chat (Send was pressed).
+pub fn send_staged(app: &mut App, pid: &str) {
+    let items = app.office.chat.drafts.remove(pid).unwrap_or_default();
+    for s in items {
+        send_media(app, pid, &s.kind, &s.name, (*s.data).clone(), 0.0);
+    }
+}
+
+/// Ctrl+V in a chat: copied files, else a copied picture (a screenshot, an image from a page).
+/// Plain text is left to the text field. True if something was staged.
+pub fn paste(app: &mut App, pid: &str) -> bool {
+    let Ok(mut cb) = arboard::Clipboard::new() else { return false };
+    if let Ok(files) = cb.get().file_list() {
+        if !files.is_empty() {
+            app.office.chat.note = None;
+            for f in files.iter().take(MAX_STAGED) {
+                if let Err(e) = stage_path(app, pid, f) {
+                    app.office.chat.note = Some((pid.to_string(), e));
+                }
+            }
+            return true;
+        }
+    }
+    if cb.get_text().map_or(false, |t| !t.trim().is_empty()) {
+        return false;
+    }
+    let Ok(img) = cb.get_image() else { return false };
+    match encode_pasted(img.width, img.height, &img.bytes) {
+        Some((name, data)) => {
+            app.office.chat.note = None;
+            if let Err(e) = stage_bytes(app, pid, &name, data) {
+                app.office.chat.note = Some((pid.to_string(), e));
+            }
+            true
+        }
+        None => false,
+    }
+}
+
+/// A pasted picture as a file: PNG, or JPEG when a PNG would be too big (shrunk if huge).
+fn encode_pasted(w: usize, h: usize, rgba: &[u8]) -> Option<(String, Vec<u8>)> {
+    let img = image::RgbaImage::from_raw(w as u32, h as u32, rgba.to_vec())?;
+    let mut img = image::DynamicImage::ImageRgba8(img);
+    if img.width() > 2560 || img.height() > 2560 {
+        img = img.resize(2560, 2560, image::imageops::FilterType::Triangle);
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    let png = png.into_inner();
+    if png.len() as u64 <= PHOTO_MAX {
+        return Some(("Pasted image.png".into(), png));
+    }
+    let mut jpg = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(img.to_rgb8()).write_to(&mut jpg, image::ImageFormat::Jpeg).ok()?;
+    Some(("Pasted image.jpg".into(), jpg.into_inner()))
 }
 
 fn send_media(app: &mut App, pid: &str, kind: &str, fname: &str, data: Vec<u8>, dur: f64) {
@@ -593,28 +694,29 @@ pub fn play(app: &mut App, mid: &str) {
     }
 }
 
-/// The photo's bytes, once: the file is gone after this.
-pub fn take_photo(app: &mut App, mid: &str) -> Option<Vec<u8>> {
-    let l = lines(app).into_iter().find(|l| l.id == mid && !l.out && l.state == "ready")?;
-    let path = app.office.chat.file(mid);
-    let data = std::fs::read(&path).ok()?;
-    let _ = std::fs::remove_file(&path);
-    set_state(app, mid, "opened");
-    tell_seen(app, &l, "opened");
+/// A photo's bytes (mine or theirs) while it's kept. Opening theirs the first time tells them.
+pub fn photo_bytes(app: &mut App, mid: &str) -> Option<Vec<u8>> {
+    let l = lines(app).into_iter().find(|l| l.id == mid)?;
+    let data = std::fs::read(app.office.chat.file(mid)).ok()?;
+    if !l.out && l.state == "ready" {
+        set_state(app, mid, "opened");
+        tell_seen(app, &l, "opened");
+    }
     Some(data)
 }
 
-pub fn downloads() -> PathBuf {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_default();
-    home.join("Downloads").join("Blip")
+/// Save a photo (mine or theirs) into Downloads/Blip.
+pub fn save_photo(app: &mut App, mid: &str) -> Option<PathBuf> {
+    let l = lines(app).into_iter().find(|l| l.id == mid)?;
+    let dest = free_name(&l.fname);
+    std::fs::copy(app.office.chat.file(mid), &dest).ok()?;
+    Some(dest)
 }
 
-/// Save a received file into Downloads/Blip (a free name), then it's the user's.
-pub fn save_file(app: &mut App, mid: &str) {
-    let Some(l) = lines(app).into_iter().find(|l| l.id == mid && !l.out && l.state == "ready") else { return };
+fn free_name(name: &str) -> PathBuf {
     let dir = downloads();
     let _ = std::fs::create_dir_all(&dir);
-    let base = safe_name(&l.fname);
+    let base = safe_name(name);
     let (stem, ext) = match base.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
         _ => (base.clone(), String::new()),
@@ -625,6 +727,18 @@ pub fn save_file(app: &mut App, mid: &str) {
         dest = dir.join(format!("{stem} ({k}){ext}"));
         k += 1;
     }
+    dest
+}
+
+pub fn downloads() -> PathBuf {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_default();
+    home.join("Downloads").join("Blip")
+}
+
+/// Save a received file into Downloads/Blip (a free name), then it's the user's.
+pub fn save_file(app: &mut App, mid: &str) {
+    let Some(l) = lines(app).into_iter().find(|l| l.id == mid && !l.out && l.state == "ready") else { return };
+    let dest = free_name(&l.fname);
     let src = app.office.chat.file(mid);
     if std::fs::copy(&src, &dest).is_err() {
         app.board("Couldn't save it", 3.0);
@@ -649,7 +763,7 @@ fn pick_file(app: &mut App, pid: &str) {
         return;
     }
     let (tx, rx) = channel();
-    let dialog = || rfd::FileDialog::new().set_title("Send a photo or file").pick_file();
+    let dialog = || rfd::FileDialog::new().set_title("Send photos or files").pick_files();
     if cfg!(target_os = "macos") {
         let _ = tx.send(dialog()); // AppKit wants dialogs on the main thread
     } else {
@@ -663,7 +777,7 @@ fn pick_file(app: &mut App, pid: &str) {
 /// A file was picked or dropped on a chat.
 pub fn attach(app: &mut App, pid: &str, path: &Path) {
     app.office.chat.note = None;
-    if let Err(e) = send_path(app, pid, path) {
+    if let Err(e) = stage_path(app, pid, path) {
         app.office.chat.note = Some((pid.to_string(), e));
     }
     app.windows_dirty = true;
@@ -680,15 +794,15 @@ pub fn tick(app: &mut App) {
     };
     if let Some((pid, p)) = picked {
         app.office.chat.pick = None;
-        if let Some(p) = p {
-            attach(app, &pid, &p);
+        for f in p.unwrap_or_default().iter().take(MAX_STAGED) {
+            attach(app, &pid, f);
         }
     }
     let done: Vec<(String, bool)> = app.office.chat.done_rx.try_iter().collect();
     for (mid, ok) in done {
         set_state(app, &mid, if ok { "sent" } else { "failed" });
-        // my own voice notes stay playable for me until they expire
-        let keep = lines(app).iter().any(|l| l.id == mid && l.kind == "voice");
+        // my own voice notes and photos stay for me until they expire
+        let keep = lines(app).iter().any(|l| l.id == mid && (l.kind == "voice" || l.kind == "photo"));
         if ok && !keep {
             let _ = std::fs::remove_file(app.office.chat.file(&mid));
         }
@@ -723,7 +837,8 @@ pub fn tick(app: &mut App) {
         for e in rd.flatten() {
             let stem = e.path().file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
             match ids.get(&stem) {
-                Some(l) if now - l.ts < MEDIA_SECS => {}
+                // photos stay as long as their line; voice notes and files a day
+                Some(l) if now - l.ts < if l.kind == "photo" { KEEP_SECS } else { MEDIA_SECS } => {}
                 Some(l) => {
                     let _ = std::fs::remove_file(e.path());
                     if matches!(l.state.as_str(), "ready" | "sending" | "sent") {
@@ -754,6 +869,18 @@ pub fn run(app: &mut App, el: &ActiveEventLoop, cmd: &str) -> bool {
             if let Some(p) = saved_path(app, mid) {
                 crate::platform::open_path(p.parent().unwrap_or(&p));
             }
+        }
+        ["chat", "open", mid] => {
+            if let Some(p) = saved_path(app, mid) {
+                crate::platform::open_path(&p);
+            }
+        }
+        ["chat", "send", pid] => send_staged(app, pid),
+        ["chat", "expand", pid] => {
+            app.office.chat.expand.insert(pid.to_string());
+        }
+        ["chat", "paste", pid] => {
+            paste(app, pid);
         }
         ["chat", "retry", mid] => retry(app, mid),
         ["chat", "rec", pid] => start_recording(app, pid),

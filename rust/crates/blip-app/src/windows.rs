@@ -175,6 +175,7 @@ struct Open {
 #[derive(Default)]
 pub struct Windows {
     open: Vec<Open>,
+    mods: winit::keyboard::ModifiersState,
     shots: Option<PathBuf>,
     started: bool,
     script_at: Option<Instant>,
@@ -187,7 +188,21 @@ impl Windows {
 
     pub fn event(&mut self, app: &mut App, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
         let Some(i) = self.open.iter().position(|o| o.win.id() == id) else { return };
+        if let WindowEvent::ModifiersChanged(m) = &ev {
+            self.mods = m.state();
+        }
         let o = &mut self.open[i];
+        if let (WindowEvent::KeyboardInput { event, .. }, Page::Chat(c)) = (&ev, &o.page) {
+            use winit::keyboard::Key;
+            let v = matches!(&event.logical_key, Key::Character(ch) if ch.eq_ignore_ascii_case("v"));
+            let cmd = if cfg!(target_os = "macos") { self.mods.super_key() } else { self.mods.control_key() };
+            if event.state.is_pressed() && !event.repeat && v && cmd {
+                let pid = c.pid.clone();
+                if crate::chat::paste(app, &pid) {
+                    o.win.repaint();
+                }
+            }
+        }
         if let (WindowEvent::DroppedFile(path), Page::Chat(c)) = (&ev, &o.page) {
             let pid = c.pid.clone();
             crate::chat::attach(app, &pid, path);
@@ -256,6 +271,11 @@ impl Windows {
             let Open { win, page, name } = o;
             let mut close = false;
             win.frame(&t, |ui| close = page_ui(ui, &t, app, el, page));
+            if let Page::Chat(c) = page {
+                if let Some(size) = c.want_size.take() {
+                    win.resize_keep_bottom(size);
+                }
+            }
             if let Some(dir) = &self.shots {
                 let (w, h, rgba) = win.rgba();
                 let file = match page {
@@ -347,7 +367,8 @@ impl Windows {
             "chat" => {
                 let page = crate::chat_ui::ChatPage::open(app, &arg);
                 let title: &'static str = Box::leak(page.name.clone().into_boxed_str());
-                (title, (460.0, 620.0), Page::Chat(page))
+                let size = if page.expanded { crate::chat_ui::EXPANDED } else { crate::chat_ui::COMPACT };
+                (title, size, Page::Chat(page))
             }
             "photo" => {
                 let page = crate::chat_ui::PhotoPage::open(app, &arg);
@@ -442,7 +463,7 @@ fn page_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, page: &m
             crate::chat_ui::chat_ui(ui, t, app, el, p);
             false
         }
-        Page::Photo(p) => crate::chat_ui::photo_ui(ui, t, p),
+        Page::Photo(p) => crate::chat_ui::photo_ui(ui, t, app, p),
     }
 }
 

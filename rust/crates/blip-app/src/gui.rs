@@ -31,6 +31,7 @@ pub struct GuiWin {
     shown: bool,
     raise_until: Option<Instant>,
     buf: Vec<u32>,
+    buf_size: (u32, u32),
     last_pos: Pos2,
 }
 
@@ -134,7 +135,7 @@ impl GuiWin {
         let mut attrs = Window::default_attributes()
             .with_title(title)
             .with_inner_size(LogicalSize::new(size.0, size.1))
-            .with_min_inner_size(LogicalSize::new(size.0.min(360.0), 240.0))
+            .with_min_inner_size(LogicalSize::new(size.0.min(360.0), size.1.min(240.0)))
             .with_visible(false)
             .with_theme(Some(if t.dark { winit::window::Theme::Dark } else { winit::window::Theme::Light }));
         if let Some((rgba, n)) = icon {
@@ -163,8 +164,21 @@ impl GuiWin {
             shown: false,
             raise_until: None,
             buf: vec![],
+            buf_size: (0, 0),
             last_pos: Pos2::ZERO,
         })
+    }
+
+    /// Change the size (logical px) and keep the bottom edge where it is (windows open above the pet).
+    pub fn resize_keep_bottom(&mut self, size: (f64, f64)) {
+        let s = self.window.scale_factor();
+        let old = self.window.outer_size();
+        let (Ok(pos), _) = (self.window.outer_position(), ()) else { return };
+        let _ = self.window.request_inner_size(LogicalSize::new(size.0, size.1));
+        let new_h = (size.1 * s) as i32 + (old.height as i32 - self.window.inner_size().height as i32);
+        let dy = new_h - old.height as i32;
+        self.window.set_outer_position(PhysicalPosition::new(pos.x, (pos.y - dy).max(0)));
+        self.next_paint = Some(Instant::now());
     }
 
     pub fn id(&self) -> WindowId {
@@ -283,6 +297,7 @@ impl GuiWin {
             return;
         };
         let (wu, hu) = (w.get() as usize, h.get() as usize);
+        self.buf_size = (wu as u32, hu as u32);
         self.buf.clear();
         self.buf.resize(wu * hu, t.bg);
         self.painter.paint(&prims, out.pixels_per_point, &mut self.buf, wu, hu);
@@ -306,12 +321,13 @@ impl GuiWin {
 
     /// The last drawn frame as RGBA (for tests: BLIP_SHOT saves it as a picture).
     pub fn rgba(&self) -> (u32, u32, Vec<u8>) {
-        let s = self.window.inner_size();
+        // the size of the last drawn frame (the window may have been resized since)
+        let (w, h) = self.buf_size;
         let mut v = Vec::with_capacity(self.buf.len() * 4);
         for p in &self.buf {
             v.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]);
         }
-        (s.width, s.height, v)
+        (w, h, v)
     }
 }
 

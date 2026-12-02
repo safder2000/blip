@@ -11,8 +11,9 @@ call one person. (P2P transport for teams outside the office: `docs/p2p.md`.)
 
 1. **One person at a time.** Every chat is you and one buddy.
 2. **Short-lived.** Chats keep the last 7 days (and at most 300 lines). Older lines drop off.
-3. **View once.** A photo can be opened once; a voice note can be played once. After that the
-   bubble just says *Opened* / *Played*. Files are saved to `Downloads/Blip`, then they're yours.
+3. **Photos show.** Photos and GIFs appear as previews in the chat (GIFs move); click for the
+   big view, with Save. They stay as long as the chat line (7 days). A voice note plays once.
+   Files (videos too, with a play icon) are saved to `Downloads/Blip`, then Open / Show.
 4. **Small.** Voice notes up to 60 s. Photos up to 5 MB. Files up to 10 MB. (Until P2P lands
    these go through the office network or the Blip server; the limits keep the server light.)
 5. **Nothing asks twice.** One card per person, updated in place; no repeated pings.
@@ -21,7 +22,10 @@ call one person. (P2P transport for teams outside the office: `docs/p2p.md`.)
 
 ## Chat window
 
-One window per buddy (title: their name), ~440 × 600.
+One window per buddy (title: their name). **Small by default** (460 × 172): their pet, name,
+status, the last line, the composer, and **Chat** to open the whole conversation (460 × 620,
+**Less** goes back). It opens full by itself only when there's something unread. The window keeps
+its bottom edge where it is when it grows, so it never jumps off the pet.
 
 ```
 ┌──────────────────────────────────────┐
@@ -64,8 +68,10 @@ One window per buddy (title: their name), ~440 × 600.
   (opens the folder). Mine: *Sent* → *Saved by shaba*.
 - **Sending / receiving:** a thin progress bar inside the bubble (*Sending 45 %*). Failure:
   *Couldn't send* + **Retry**.
-- **Composer:** `+` (pick a file or photo; dropping a file on the window works too), the text field,
-  mic, send. Enter sends.
+- **Composer:** `+` (pick photos or files), the text field, mic, send. Dropping files on the window
+  or **Ctrl+V** (Cmd+V on a Mac) adds them too: copied files, or a copied picture such as a
+  screenshot (pasted as PNG, or JPEG if that's too big). Nothing goes out until **Send**: what's
+  added waits above the composer as small previews / file names, each with an x.
 - **Recording:** the field turns into a red dot, `0:07 / 1:00` and a level bar, with **Cancel**
   and **Send**. Stops by itself at 1:00.
 - **Limits** only show when hit, as one muted line above the composer: *Photos up to 5 MB*.
