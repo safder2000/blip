@@ -29,6 +29,11 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Lower-case hex of any bytes (e.g. a SHA-256 digest).
+pub fn hex_of(bytes: &[u8]) -> String {
+    hex(bytes)
+}
+
 /// Constant-time comparison.
 pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0

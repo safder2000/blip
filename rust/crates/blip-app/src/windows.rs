@@ -159,6 +159,8 @@ enum Page {
     NewPet(NewPetPage),
     Trade(TradePage),
     Ask(AskPage),
+    Chat(crate::chat_ui::ChatPage),
+    Photo(crate::chat_ui::PhotoPage),
 }
 
 struct Open {
@@ -183,6 +185,11 @@ impl Windows {
     pub fn event(&mut self, app: &mut App, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
         let Some(i) = self.open.iter().position(|o| o.win.id() == id) else { return };
         let o = &mut self.open[i];
+        if let (WindowEvent::DroppedFile(path), Page::Chat(c)) = (&ev, &o.page) {
+            let pid = c.pid.clone();
+            crate::chat::attach(app, &pid, path);
+            o.win.repaint();
+        }
         o.win.on_event(&ev);
         if o.win.closed {
             let o = self.open.remove(i);
@@ -211,6 +218,8 @@ impl Windows {
         for w in want {
             self.open_window(app, el, &w);
         }
+        // which chats are on screen (their new lines count as read)
+        app.office.chat.viewing = self.open.iter().filter_map(|o| if let Page::Chat(c) = &o.page { Some(c.pid.clone()) } else { None }).collect();
         if app.windows_dirty {
             app.windows_dirty = false;
             self.repaint_all();
@@ -280,7 +289,7 @@ impl Windows {
         let name = if name == "status" { "settings".to_string() } else { name };
         // the shop lives inside Settings
         let (name, arg) = if name == "shop" { ("settings".to_string(), "shop".to_string()) } else { (name, arg) };
-        let key = if name == "ask" { format!("ask:{arg}") } else { name.clone() };
+        let key = if matches!(name.as_str(), "ask" | "chat" | "photo") { format!("{name}:{arg}") } else { name.clone() };
         if let Some(o) = self.open.iter_mut().find(|o| o.name == key) {
             if let (Page::Settings(s), false) = (&mut o.page, arg.is_empty()) {
                 s.page = arg;
@@ -330,6 +339,15 @@ impl Windows {
             }
             "newpet" => ("A new egg", (600.0, 540.0), Page::NewPet(NewPetPage { pet: app.pet.s("name").to_string() })),
             "trade" => ("Swap", (480.0, 360.0), Page::Trade(TradePage { pid: arg.clone(), give: String::new(), get: String::new() })),
+            "chat" => {
+                let page = crate::chat_ui::ChatPage::open(app, &arg);
+                let title: &'static str = Box::leak(page.name.clone().into_boxed_str());
+                (title, (460.0, 620.0), Page::Chat(page))
+            }
+            "photo" => {
+                let page = crate::chat_ui::PhotoPage::open(app, &arg);
+                ("Photo", (640.0, 560.0), Page::Photo(page))
+            }
             "ask" => {
                 let (title, prompt, text, hint, ok) = ask_texts(app, &arg);
                 (title, (420.0, 165.0), Page::Ask(AskPage { kind: arg.clone(), prompt, text, hint, ok, err: String::new(), focus: true }))
@@ -415,6 +433,11 @@ fn page_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, page: &m
         Page::NewPet(p) => new_pet_ui(ui, t, app, p),
         Page::Trade(p) => trade_ui(ui, t, app, el, p),
         Page::Ask(p) => ask_ui(ui, t, app, el, p),
+        Page::Chat(p) => {
+            crate::chat_ui::chat_ui(ui, t, app, el, p);
+            false
+        }
+        Page::Photo(p) => crate::chat_ui::photo_ui(ui, t, p),
     }
 }
 
@@ -1315,7 +1338,6 @@ fn buddies_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &m
     gui::muted(ui, t, &office::status(app).0);
     ui.add_space(4.0);
     let peers = office::peers(app);
-    let inbox = office::inbox(app);
     let h = ui.available_height();
     egui::ScrollArea::vertical().id_salt("people").max_height((h * 0.45).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
         if peers.is_empty() {
@@ -1372,8 +1394,10 @@ fn buddies_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &m
                         }
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if gui::button(ui, t, "Message", Some("mail"), Kind::Soft, true, true).clicked() {
-                            app.want_window.push(format!("ask:message:{}", p.id));
+                        let n = crate::chat::unread(app, Some(&p.id));
+                        let label = if n > 0 { format!("Message \u{b7} {n}") } else { "Message".to_string() };
+                        if gui::button(ui, t, &label, Some("chat"), if n > 0 { Kind::Primary } else { Kind::Soft }, true, true).clicked() {
+                            app.run(el, &format!("chat:{}", p.id));
                         }
                         if gui::button(ui, t, "Call", Some("phone"), Kind::Primary, true, true).clicked() {
                             app.run(el, &format!("call:{}", p.id));
@@ -1390,48 +1414,13 @@ fn buddies_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &m
             ui.add_space(6.0);
         }
     });
-    gui::section(ui, t, "Inbox");
+    gui::section(ui, t, "Chats");
     ui.add_space(4.0);
-    egui::ScrollArea::vertical().id_salt("inbox").max_height((ui.available_height() - 40.0).max(80.0)).auto_shrink([false, false]).show(ui, |ui| {
-        if inbox.is_empty() {
-            gui::muted(ui, t, "No messages yet.");
-        }
-        for e in inbox.iter().rev().take(50) {
-            let mine = e.out;
-            let layout = if mine { Layout::right_to_left(Align::Min) } else { Layout::left_to_right(Align::Min) };
-            ui.with_layout(layout, |ui| {
-                egui::Frame::new()
-                    .fill(c(if mine { t.accent_soft } else { t.surface }))
-                    .stroke(Stroke::new(1.0, c(if mine { t.accent_soft } else { t.line })))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(egui::Margin::symmetric(10, 6))
-                    .show(ui, |ui| {
-                        ui.set_max_width(340.0);
-                        let who = if mine { format!("You \u{2192} {}", e.name) } else { e.name.clone() };
-                        gui::colored(ui, &format!("{who}  {}", hhmm(e.ts)), t.muted, 11.5);
-                        // call notes start with an emoji the UI font lacks: show a pixel icon
-                        let (icon, text) = match e.text.chars().next() {
-                            Some('\u{1F4DE}') => (Some("phone"), e.text.trim_start_matches('\u{1F4DE}').trim_start()),
-                            Some('\u{1F3A7}') => (Some("speaker"), e.text.trim_start_matches('\u{1F3A7}').trim_start()),
-                            _ => (None, e.text.as_str()),
-                        };
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            if let Some(i) = icon {
-                                gui::icon(ui, i, gui::px(ui, 1.6), c(t.accent));
-                            }
-                            ui.add(egui::Label::new(RichText::new(text).size(14.0)).wrap());
-                        });
-                    });
-                if !mine && !e.peer.is_empty() && gui::button(ui, t, "Reply", None, Kind::Ghost, true, true).clicked() {
-                    app.want_window.push(format!("ask:message:{}", e.peer));
-                }
-            });
-            ui.add_space(4.0);
-        }
+    egui::ScrollArea::vertical().id_salt("chats").max_height((ui.available_height() - 40.0).max(80.0)).auto_shrink([false, false]).show(ui, |ui| {
+        crate::chat_ui::chats_list(ui, t, app, el);
     });
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if gui::button(ui, t, "Clear inbox", Some("trash"), Kind::Ghost, true, !inbox.is_empty()).clicked() {
+        if gui::button(ui, t, "Clear all chats", Some("trash"), Kind::Ghost, true, !crate::chat::lines(app).is_empty()).clicked() {
             app.run(el, "inbox:clear");
         }
     });

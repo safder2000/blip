@@ -270,21 +270,16 @@ impl Net {
         let sh = self.sh.clone();
         let (pid, typ) = (pid.to_string(), typ.to_string());
         std::thread::spawn(move || {
-            let p = sh.peers.lock().unwrap().get(&pid).cloned();
-            let e = env(&sh, &typ, Some(&pid), body);
-            let mut ok = false;
-            if let Some(p) = &p {
-                if p.via == "lan" && !p.ip.is_empty() {
-                    ok = send_tcp(&p.ip, if p.port > 0 { p.port } else { TCP_PORT }, &e);
-                }
-            }
-            if !ok {
-                ok = server_send(&sh, &e);
-            }
+            let ok = send_now(&sh, &pid, &typ, body);
             if let Some(tag) = tag {
                 let _ = sh.events.send(NetEvent::Sent(tag, ok));
             }
         });
+    }
+
+    /// A handle for sending from a background thread (photo and file transfers).
+    pub fn outbox(&self) -> Outbox {
+        Outbox { sh: self.sh.clone() }
     }
 
     /// Call audio through the server (already sealed by the voice session).
@@ -343,6 +338,36 @@ fn announce_now(sh: &Shared) {
 }
 
 // ------------------------------------------------ envelopes
+/// Send one message and wait: true once the other pet acked it (office network) or it was
+/// handed to the server.
+fn send_now(sh: &Shared, pid: &str, typ: &str, body: Value) -> bool {
+    let p = sh.peers.lock().unwrap().get(pid).cloned();
+    let e = env(sh, typ, Some(pid), body);
+    if let Some(p) = &p {
+        if p.via == "lan" && !p.ip.is_empty() && send_tcp(&p.ip, if p.port > 0 { p.port } else { TCP_PORT }, &e) {
+            return true;
+        }
+    }
+    server_send(sh, &e)
+}
+
+/// Sends one message at a time from a background thread (see `Net::outbox`).
+#[derive(Clone)]
+pub struct Outbox {
+    sh: Arc<Shared>,
+}
+
+impl Outbox {
+    pub fn send_wait(&self, pid: &str, typ: &str, body: Value) -> bool {
+        send_now(&self.sh, pid, typ, body)
+    }
+
+    /// Reached through the server (sends there are paced, the office network is acked instead).
+    pub fn via_server(&self, pid: &str) -> bool {
+        self.sh.peers.lock().unwrap().get(pid).map_or(true, |p| p.via != "lan" || p.ip.is_empty())
+    }
+}
+
 fn env(sh: &Shared, typ: &str, to: Option<&str>, body: Value) -> Map<String, Value> {
     let mut r = blip_core::Rng::new();
     let m = json!({"v": 1, "type": typ, "from": sh.id, "to": to, "ts": now(), "nonce": r.hex(32), "body": body});

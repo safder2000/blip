@@ -20,15 +20,6 @@ pub const DEFAULT_GROUP: &str = "blip-office";
 const CALL_RING_SECS: f64 = 60.0;
 const SHOW: usize = 5;
 
-#[derive(Clone, Debug, Default)]
-pub struct Msg {
-    pub ts: f64,
-    pub text: String,
-    pub name: String,
-    pub peer: String,
-    pub out: bool,
-}
-
 pub use crate::net::Peer;
 
 pub struct Office {
@@ -45,6 +36,7 @@ pub struct Office {
     trades_out: HashMap<String, (String, String, String, f64)>,
     /// swaps offered to us: id -> (peer, they give, they want)
     trades_in: HashMap<String, (String, String, String)>,
+    pub chat: crate::chat::Chat,
 }
 
 impl Office {
@@ -66,7 +58,12 @@ impl Office {
             trades_out: HashMap::new(),
             trades_in: HashMap::new(),
             next_profile: 0.0,
+            chat: crate::chat::Chat::new(dir),
         }
+    }
+
+    pub fn inbox_path(&self) -> PathBuf {
+        self.inbox_path.clone()
     }
 }
 
@@ -157,24 +154,11 @@ pub fn tick(app: &mut App, el: &ActiveEventLoop) {
             NetEvent::Sent(tag, ok) => sent(app, el, &tag, ok),
         }
     }
+    crate::chat::tick(app);
 }
 
 pub fn peers(app: &App) -> Vec<Peer> {
     app.office.net.as_ref().map(|n| n.online()).unwrap_or_default()
-}
-
-pub fn inbox(app: &App) -> Vec<Msg> {
-    app.office
-        .inbox
-        .iter()
-        .map(|e| Msg {
-            ts: e.get("ts").and_then(Value::as_f64).unwrap_or(0.0),
-            text: e.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
-            name: e.get("name").and_then(Value::as_str).unwrap_or("?").to_string(),
-            peer: e.get("peer").and_then(Value::as_str).unwrap_or("").to_string(),
-            out: e.get("dir").and_then(Value::as_str) == Some("out"),
-        })
-        .collect()
 }
 
 pub fn peer_name(app: &App, id: &str) -> Option<String> {
@@ -187,13 +171,16 @@ fn name_of(app: &App, id: &str) -> String {
 
 fn log_inbox(app: &mut App, dir: &str, peer: &str, name: &str, text: &str) {
     let text: String = text.chars().take(500).collect();
-    app.office.inbox.push(json!({"ts": blip_core::now(), "dir": dir, "peer": peer, "name": name, "text": text}));
-    let n = app.office.inbox.len();
-    if n > 100 {
-        app.office.inbox.drain(..n - 100);
-    }
-    let _ = blip_core::store::write_json(&app.office.inbox_path, &Value::Array(app.office.inbox.clone()));
-    app.windows_dirty = true;
+    let call = text.starts_with('\u{1F4DE}') || text.starts_with('\u{1F3A7}');
+    let mut m = Map::new();
+    m.insert("dir".into(), json!(dir));
+    m.insert("peer".into(), json!(peer));
+    m.insert("name".into(), json!(name));
+    m.insert("kind".into(), json!(if call { "call" } else { "text" }));
+    m.insert("text".into(), json!(text));
+    // call notes are only a record; a quick reply to my call is unread until seen
+    m.insert("seen".into(), json!(dir == "out" || call || app.office.chat.viewing.contains(peer)));
+    crate::chat::add(app, m);
 }
 
 /// The one-line network state and its colour.
@@ -256,9 +243,17 @@ pub fn menu_items(app: &App) -> Vec<Item> {
         return vec![];
     }
     let ps = peers(app);
+    let new = crate::chat::unread(app, None);
+    let badge = if new > 0 {
+        format!("{new} new")
+    } else if ps.is_empty() {
+        "nobody nearby".into()
+    } else {
+        format!("{} nearby", ps.len())
+    };
     let mut items = vec![Item::Section {
         title: "Office".into(),
-        badge: Some((if ps.is_empty() { "nobody nearby".into() } else { format!("{} nearby", ps.len()) }, !ps.is_empty())),
+        badge: Some((badge, !ps.is_empty() || new > 0)),
         link: Some(("All".into(), "window:buddies".into())),
     }];
     for p in ps.iter().take(SHOW) {
@@ -271,6 +266,7 @@ pub fn menu_items(app: &App) -> Vec<Item> {
             internet: p.via == "server",
             call_cmd: format!("call:{}", p.id),
             msg_cmd: format!("compose:{}", p.id),
+            unread: crate::chat::unread(app, Some(&p.id)) as u32,
         }));
     }
     if ps.len() > SHOW {
@@ -283,6 +279,11 @@ pub fn menu_items(app: &App) -> Vec<Item> {
 }
 
 // ------------------------------------------------ commands
+/// A card with a key (shown again under the same key, it replaces the old one).
+pub fn show_card(app: &mut App, el: &ActiveEventLoop, key: &str, title: &str, body: &str, buttons: Vec<(&str, String)>, icon: &'static str) {
+    card(app, el, key, title, body, buttons, None, "", icon, "msg");
+}
+
 fn card(app: &mut App, el: &ActiveEventLoop, key: &str, title: &str, body: &str, buttons: Vec<(&str, String)>, timeout: Option<f64>, on_close: &str, icon: &'static str, kind: &str) {
     let buttons = buttons.into_iter().map(|(a, b)| (a.to_string(), b)).collect();
     app.show_card(el, ShowCard { key, title, body, kind, icon: Some(icon), buttons, timeout, on_close, slider: None });
@@ -315,20 +316,12 @@ pub fn run(app: &mut App, el: &ActiveEventLoop, cmd: &str) {
             }
         }
         ["net", "restart"] => app.office.restart_at = Some(blip_core::now() + 0.6),
-        ["inbox", "clear"] => {
-            app.office.inbox.clear();
-            let _ = blip_core::store::write_json(&app.office.inbox_path, &json!([]));
-            app.windows_dirty = true;
-        }
+        ["inbox", "clear"] => crate::chat::clear(app, None),
         ["call", pid] => call(app, el, pid),
         ["compose", pid] => {
-            if app.office.net.is_none() {
-                app.board("Network off", 3.0);
-            } else {
-                app.want_window.push(format!("ask:message:{pid}"));
-            }
+            crate::chat::run(app, el, &format!("chat:{pid}"));
         }
-        ["msg", pid, text] => send_msg(app, pid, text),
+        ["msg", pid, text] => crate::chat::send_text(app, pid, text),
         ["trade", "accept", "all"] => {
             // test hook (BLIP_DEMO): say yes to every pending offer
             let ids: Vec<String> = app.office.trades_in.keys().cloned().collect();
@@ -403,20 +396,6 @@ fn call(app: &mut App, el: &ActiveEventLoop, pid: &str) {
     }
 }
 
-fn send_msg(app: &mut App, pid: &str, text: &str) {
-    let text: String = text.trim().chars().take(500).collect();
-    if text.is_empty() {
-        return;
-    }
-    let name = name_of(app, pid);
-    log_inbox(app, "out", pid, &name, &text);
-    if let Some(n) = &app.office.net {
-        n.send(pid, "msg", json!({"text": text}), Some(format!("msg:{name}")));
-    } else {
-        app.board("Network off", 3.0);
-    }
-}
-
 fn sent(app: &mut App, el: &ActiveEventLoop, tag: &str, ok: bool) {
     if let Some(cid) = tag.strip_prefix("call:") {
         if !ok {
@@ -476,9 +455,15 @@ fn on_message(app: &mut App, el: &ActiveEventLoop, d: Map<String, Value>) {
         }
         "voice_end" => crate::voice::remote_end(app, &cid),
         "msg" => {
-            let text: String = body.get("text").and_then(Value::as_str).unwrap_or("").chars().take(500).collect();
-            incoming_msg(app, el, &src, &name, &text);
+            let text: String = body.get("text").and_then(Value::as_str).unwrap_or("").chars().take(2000).collect();
+            let mid: String = body.get("mid").and_then(Value::as_str).unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric()).take(40).collect();
+            if !text.trim().is_empty() {
+                crate::chat::incoming_text(app, el, &src, &name, &text, &mid);
+            }
         }
+        "media" => crate::chat::on_media(app, el, &src, &name, &body),
+        "media_part" => crate::chat::on_part(app, el, &src, &body),
+        "media_seen" => crate::chat::on_seen(app, &src, &body),
         "trade" | "trade_ok" | "trade_no" => trade_message(app, el, &kind, &src, &name, &body),
         _ => {}
     }
@@ -526,17 +511,6 @@ fn call_answered(app: &mut App, el: &ActiveEventLoop, src: &str, name: &str, cid
     if app.pet.hatched() {
         app.body.jump();
     }
-}
-
-fn incoming_msg(app: &mut App, el: &ActiveEventLoop, src: &str, name: &str, text: &str) {
-    log_inbox(app, "in", src, name, text);
-    if !app.cfg.bool("dnd") {
-        app.play_sound("ding", false);
-    }
-    if app.pet.hatched() && matches!(app.body.action, Action::Idle | Action::Walk) {
-        app.body.jump();
-    }
-    card(app, el, "", "Message", &format!("{name}: {text}"), vec![("Reply", format!("compose:{src}")), ("OK", String::new())], None, "", "mail", "msg");
 }
 
 pub fn in_call(app: &App) -> bool {

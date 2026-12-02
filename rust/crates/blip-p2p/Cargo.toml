@@ -1,0 +1,23 @@
+[package]
+name = "blip-p2p"
+description = "Pets in a team meet through a tiny rendezvous (Supabase Realtime) and then talk directly (docs/p2p.md). Milestone 1: a probe."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "p2p-probe"
+path = "src/bin/p2p-probe.rs"
+
+[dependencies]
+blip-proto = { path = "../blip-proto" }
+serde_json.workspace = true
+getrandom.workspace = true
+tokio = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["native-tls"] }
+futures-util.workspace = true
+sha2.workspace = true
+argon2 = "0.5"
+hkdf = "0.12"
+chacha20poly1305 = "0.10"
+base64.workspace = true

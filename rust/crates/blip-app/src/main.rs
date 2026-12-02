@@ -10,6 +10,8 @@ mod area;
 mod basket;
 mod basecamp;
 mod cards;
+mod chat;
+mod chat_ui;
 mod gui;
 mod http;
 mod net;

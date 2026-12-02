@@ -1750,7 +1750,7 @@ impl App {
                 el.exit();
             }
             _ => {
-                if crate::basecamp::run(self, el, cmd) || crate::updater::run(self, el, cmd) {
+                if crate::basecamp::run(self, el, cmd) || crate::updater::run(self, el, cmd) || crate::chat::run(self, el, cmd) {
                     return;
                 }
                 crate::office::run(self, el, cmd)

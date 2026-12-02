@@ -64,6 +64,7 @@ fn main() {
             internet,
             call_cmd: format!("call:{name}"),
             msg_cmd: format!("msg:{name}"),
+            unread: if busy { 0 } else { 2 },
         })
     };
     let items = vec![

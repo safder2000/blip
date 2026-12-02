@@ -41,6 +41,8 @@ tray-icon = "0.19"
 serde_json.workspace = true
 winit = "0.30"
 raw-window-handle = "0.6"
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

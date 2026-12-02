@@ -170,7 +170,7 @@ impl Shared {
 }
 
 /// Linear resampler (with a box filter when going down, e.g. 48 kHz -> 16 kHz).
-struct Resample {
+pub(crate) struct Resample {
     step: f64,
     pos: f64,
     buf: Vec<f32>,
@@ -178,12 +178,12 @@ struct Resample {
 }
 
 impl Resample {
-    fn new(from: u32, to: u32) -> Resample {
+    pub(crate) fn new(from: u32, to: u32) -> Resample {
         let step = from as f64 / to as f64;
         Resample { step, pos: 0.0, buf: vec![], taps: if step > 1.4 { step.round() as usize } else { 1 } }
     }
 
-    fn push(&mut self, input: &[f32], out: &mut Vec<f32>) {
+    pub(crate) fn push(&mut self, input: &[f32], out: &mut Vec<f32>) {
         self.buf.extend_from_slice(input);
         while self.pos + (self.taps as f64) < self.buf.len() as f64 {
             let i = self.pos as usize;

@@ -57,6 +57,8 @@ pub struct Person {
     pub internet: bool,
     pub call_cmd: String,
     pub msg_cmd: String,
+    /// messages from them not read yet (a small red count on the message button)
+    pub unread: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -549,9 +551,24 @@ impl Menu {
             let bp = 1.max(sc(s, 1.5));
             let (bw, bh) = (rows[0].len() as i32 * bp, rows.len() as i32 * bp);
             cv.bitmap((r.0 + r.2 - bw) / 2, (r.1 + r.3 - bh) / 2, rows, bp, 0xffffff);
+            if k == 1 && pr.unread > 0 {
+                // unread count: a small red pill on the button's top-right corner
+                let txt = if pr.unread > 9 { "9+".to_string() } else { pr.unread.to_string() };
+                let tw = fonts.measure(&txt, fs(TINY) * 0.9, true);
+                let bh2 = sc(s, 13.0);
+                let bw2 = (tw + sc(s, 7.0)).max(bh2);
+                let (x1, y0b) = (r.2 + sc(s, 4.0), r.1 - sc(s, 4.0));
+                let x0 = x1 - bw2;
+                cv.pixel_box(x0 - 1, y0b - 1, x1 + 1, y0b + bh2 + 1, p, t.surface);
+                cv.pixel_box(x0, y0b, x1, y0b + bh2, p, UNREAD_RED);
+                fonts.draw(cv, x0 + (bw2 - tw) / 2, y0b + bh2 / 2, &txt, fs(TINY) * 0.9, true, 0xffffff);
+            }
         }
     }
 }
+
+/// The unread count on a person's message button.
+pub const UNREAD_RED: Color = 0xe5484d;
 
 fn dot(cv: &mut Canvas, x: i32, y: i32, d: i32, c: Color) {
     let r = d as f64 / 2.0;
