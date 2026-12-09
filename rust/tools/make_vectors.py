@@ -28,15 +28,15 @@ for e in envelopes:
                              "sig": sealed["sig"]})
 
 teams = []
-for code in ("abcd1234ef", "shared:https://blip.emilda.co", "team-സ"):
+for code in ("abcd1234ef", "shared:https://blip.example.com", "team-സ"):
     tk = link.team_key(code)
     teams.append({"code": code, "key": tk.hex(), "room": link.room_id(tk),
                   "box": link.box(tk, ("hello " + code).encode("utf-8")), "plain": "hello " + code})
 out["teams"] = teams
 out["links"] = [{"text": t, "parsed": link.parse(t), "team_for": link.team_for(t, "")} for t in
-                ("https://blip.emilda.co", "https://blip.emilda.co/#team=abcd1234", "blip.emilda.co",
+                ("https://blip.example.com", "https://blip.example.com/#team=abcd1234", "blip.example.com",
                  "192.168.1.200:30620", "192.168.1.200", "http://nas.local:8080/", "ws://h:1/ws", "ftp://x", "",
-                 "localhost:9000#team=xyz9", "https://Blip.Emilda.co/")]
+                 "localhost:9000#team=xyz9", "https://Blip.Example.com/")]
 vk = voice.session_keys(key, "call9", "00112233445566778899aabbccddeeff")
 pcm = bytes(range(256)) * 2 + bytes(128)
 out["voice"] = {"call_id": "call9", "nonce": "00112233445566778899aabbccddeeff", "enc": vk[0].hex(),

@@ -117,11 +117,11 @@ mod same_team_tests {
 
     #[test]
     fn http_https_and_a_bare_name_are_one_team() {
-        let a = team_for("http://blip.emilda.co", "");
-        assert_eq!(a, team_for("https://blip.emilda.co", ""));
-        assert_eq!(a, team_for("blip.emilda.co", ""));
-        assert_eq!(a, team_for("HTTPS://Blip.Emilda.co/", ""));
-        assert_eq!(a, "shared:https://blip.emilda.co");
+        let a = team_for("http://blip.example.com", "");
+        assert_eq!(a, team_for("https://blip.example.com", ""));
+        assert_eq!(a, team_for("blip.example.com", ""));
+        assert_eq!(a, team_for("HTTPS://Blip.Example.com/", ""));
+        assert_eq!(a, "shared:https://blip.example.com");
         // with a port it stays as it was
         assert_eq!(team_for("192.168.1.200:30620", ""), "shared:http://192.168.1.200:30620");
     }

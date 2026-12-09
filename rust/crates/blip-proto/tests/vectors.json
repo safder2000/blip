@@ -27,54 +27,54 @@
    "code": "abcd1234ef",
    "key": "e1d7f3340e0efbf519ec52120dd08e09e0f46056528815c15fc2bd105e99d75d",
    "room": "2210ea61567a3b4c6588fec3",
-   "box": "BLVPHIL2dR3nuCK7VFsirMiSzC6QLku5O2YrHp878XV8SUM4eZ8FN4+YY6xdBKQs",
+   "box": "jzyjAjtoqPYRObeMCtSo2KYi73Lv9xd3n1yXRVRH6wnMHVra5+/HdfizQAIuhvjR",
    "plain": "hello abcd1234ef"
   },
   {
-   "code": "shared:https://blip.emilda.co",
-   "key": "b5011396824a7855b4a0b4306cbe72b757eb587dfc958c2cf55740340a59e8f3",
-   "room": "928e2272f58136dcad21f916",
-   "box": "XJySt3Nel4ounuRfSuYx8ywhNTz7jxRAV7Cn5ytejq9TVSbK8WZhD/6RHdhUVFqPUbgjMjeIgPxUIda/aqQdkWyT/g==",
-   "plain": "hello shared:https://blip.emilda.co"
+   "code": "shared:https://blip.example.com",
+   "key": "70348964ec3761ff781f94185127666b593ea0a1cba9f334cef63e62c39d53c6",
+   "room": "159ea4f1febb57a1b9ff2ce4",
+   "box": "Etk3rO3HpW2mS2l65wfOgFv3ColGw0fkQQG4ZZ6c58J5yurkz26l8yIyftg2ISMqYIjM/UjbvYXu3h8ZljRdFWZVFpeJ",
+   "plain": "hello shared:https://blip.example.com"
   },
   {
    "code": "team-സ",
    "key": "9c347e94614d1f39b4b67dd3d3902036aa7811c5402217823aeafafd4af9058e",
    "room": "d61089bf75677b915a6d6629",
-   "box": "e8gAiiv57Z+695ihbqUHvLQRidWg3ee2ly8Ndyk9sl8TGHwd6AO5JVm/ApXzAg==",
+   "box": "4ipTXQttWYwD5cq6aqKYlMOdM0XCkCySNQpxbjSjGlOV/SNBGlsLWK7M8Wc/tQ==",
    "plain": "hello team-സ"
   }
  ],
  "links": [
   {
-   "text": "https://blip.emilda.co",
+   "text": "https://blip.example.com",
    "parsed": {
-    "url": "wss://blip.emilda.co/ws",
+    "url": "wss://blip.example.com/ws",
     "team": "",
-    "web": "https://blip.emilda.co",
-    "host": "blip.emilda.co"
+    "web": "https://blip.example.com",
+    "host": "blip.example.com"
    },
-   "team_for": "shared:https://blip.emilda.co"
+   "team_for": "shared:https://blip.example.com"
   },
   {
-   "text": "https://blip.emilda.co/#team=abcd1234",
+   "text": "https://blip.example.com/#team=abcd1234",
    "parsed": {
-    "url": "wss://blip.emilda.co/ws",
+    "url": "wss://blip.example.com/ws",
     "team": "abcd1234",
-    "web": "https://blip.emilda.co",
-    "host": "blip.emilda.co"
+    "web": "https://blip.example.com",
+    "host": "blip.example.com"
    },
    "team_for": "abcd1234"
   },
   {
-   "text": "blip.emilda.co",
+   "text": "blip.example.com",
    "parsed": {
-    "url": "wss://blip.emilda.co/ws",
+    "url": "wss://blip.example.com/ws",
     "team": "",
-    "web": "https://blip.emilda.co",
-    "host": "blip.emilda.co"
+    "web": "https://blip.example.com",
+    "host": "blip.example.com"
    },
-   "team_for": "shared:https://blip.emilda.co"
+   "team_for": "shared:https://blip.example.com"
   },
   {
    "text": "192.168.1.200:30620",
@@ -137,14 +137,14 @@
    "team_for": "xyz9"
   },
   {
-   "text": "https://Blip.Emilda.co/",
+   "text": "https://Blip.Example.com/",
    "parsed": {
-    "url": "wss://Blip.Emilda.co/ws",
+    "url": "wss://Blip.Example.com/ws",
     "team": "",
-    "web": "https://Blip.Emilda.co",
-    "host": "Blip.Emilda.co"
+    "web": "https://Blip.Example.com",
+    "host": "Blip.Example.com"
    },
-   "team_for": "shared:https://blip.emilda.co"
+   "team_for": "shared:https://blip.example.com"
   }
  ],
  "voice": {

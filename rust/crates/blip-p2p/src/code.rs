@@ -70,7 +70,7 @@ mod tests {
         let c = generate();
         assert!(strong(&c), "{c}");
         assert!(strong(&c.to_uppercase().replace('-', " ")));
-        assert!(!strong("emilda"));
+        assert!(!strong("acme"));
         assert!(!strong("otter-maple-1234"));
     }
 }
