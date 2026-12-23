@@ -80,30 +80,57 @@ impl Cells {
         }
     }
 
-    /// Bring the big picture up to date: the part that changed, in screen pixels.
-    fn draw(&mut self, cells: &[u32]) -> Option<RECT> {
+    /// Bring the big picture up to date with `cells` (rows `stride` apart). The parts that changed,
+    /// in screen pixels: a few rectangles, so that two small things far apart stay cheap.
+    fn draw(&mut self, cells: &[u32], stride: usize) -> Vec<RECT> {
+        const TILE: usize = 16;
         let (w, p) = (self.w as usize, self.p as usize);
         let wide = w * p;
         // (its pixels: w*p x h*p of them, made in `new`, and nobody else's)
         let bits = unsafe { std::slice::from_raw_parts_mut(self.bits, wide * self.h as usize * p) };
-        let (mut x0, mut x1, mut y0, mut y1) = (w, 0, usize::MAX, 0);
-        for (y, (new, old)) in cells.chunks_exact(w).zip(self.last.chunks_exact_mut(w)).enumerate() {
+        // changed: x0, x1, y0, y1, in cells
+        let mut parts: Vec<[usize; 4]> = vec![];
+        for (y, old) in self.last.chunks_exact_mut(w).enumerate() {
+            let new = &cells[y * stride..y * stride + w];
             if new == old {
                 continue;
             }
-            let a = new.iter().zip(old.iter()).position(|(n, o)| n != o).unwrap_or(0);
-            let b = w - new.iter().zip(old.iter()).rev().position(|(n, o)| n != o).unwrap_or(0);
-            old[a..b].copy_from_slice(&new[a..b]);
-            let top = y * p * wide;
-            for (big, c) in bits[top + a * p..top + b * p].chunks_exact_mut(p).zip(&new[a..b]) {
-                big.fill(*c);
+            let mut x = 0;
+            while x < w {
+                let to = (x + TILE).min(w);
+                if new[x..to] == old[x..to] {
+                    x = to;
+                    continue;
+                }
+                // this one and those after it that changed as well
+                let mut end = to;
+                while end < w && new[end..(end + TILE).min(w)] != old[end..(end + TILE).min(w)] {
+                    end = (end + TILE).min(w);
+                }
+                old[x..end].copy_from_slice(&new[x..end]);
+                let top = y * p * wide;
+                for (big, c) in bits[top + x * p..top + end * p].chunks_exact_mut(p).zip(&new[x..end]) {
+                    big.fill(*c);
+                }
+                for i in 1..p {
+                    bits.copy_within(top + x * p..top + end * p, top + i * wide + x * p);
+                }
+                // with what's right above it, or a part of its own
+                match parts.iter_mut().find(|r| r[0] < end + TILE && x < r[1] + TILE && r[3] + TILE > y) {
+                    Some(r) => *r = [r[0].min(x), r[1].max(end), r[2], y + 1],
+                    None => parts.push([x, end, y, y + 1]),
+                }
+                x = end;
             }
-            for i in 1..p {
-                bits.copy_within(top + a * p..top + b * p, top + i * wide + a * p);
-            }
-            (x0, x1, y0, y1) = (x0.min(a), x1.max(b), y0.min(y), y + 1);
         }
-        (y1 > 0).then(|| RECT { left: (x0 * p) as i32, top: (y0 * p) as i32, right: (x1 * p) as i32, bottom: (y1 * p) as i32 })
+        // (too many little ones cost more than one big one)
+        while parts.len() > 6 {
+            let b = parts.pop().unwrap_or_default();
+            if let Some(a) = parts.last_mut() {
+                *a = [a[0].min(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].max(b[3])];
+            }
+        }
+        parts.iter().map(|r| RECT { left: (r[0] * p) as i32, top: (r[2] * p) as i32, right: (r[1] * p) as i32, bottom: (r[3] * p) as i32 }).collect()
     }
 }
 
@@ -223,10 +250,12 @@ impl Surface {
         }
     }
 
-    /// Show a small picture big: w x h `cells` (colours like `present`), each p x p pixels. Only
-    /// what changed since the last time is sent, so a big lively picture stays cheap.
+    /// Show a small picture big: w x h `cells` (colours like `present`, rows `stride` apart), each
+    /// p x p pixels. Only what changed since the last time is sent, so a big lively picture stays
+    /// cheap.
     #[allow(dead_code)] // (only games use it, not Blip)
-    pub fn present_cells(&mut self, cells: &[u32], w: i32, h: i32, p: i32, x: i32, y: i32) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn present_cells(&mut self, cells: &[u32], stride: i32, w: i32, h: i32, p: i32, x: i32, y: i32) {
         self.ensure_layered();
         let (bw, bh) = (w * p, h * p);
         let mut rect: RECT = unsafe { std::mem::zeroed() };
@@ -243,29 +272,30 @@ impl Surface {
             self.at = Some((x, y));
         }
         self.last = Some((x, y, bw, bh, 0));
-        let dirty = c.draw(cells);
-        if dirty.is_none() && !new && !resized {
-            return;
+        let mut dirty = c.draw(cells, stride as usize);
+        if new || resized {
+            dirty = vec![RECT { left: 0, top: 0, right: bw, bottom: bh }];
         }
         let (size, src) = (SIZE { cx: bw, cy: bh }, POINT { x: 0, y: 0 });
-        let all = RECT { left: 0, top: 0, right: bw, bottom: bh };
-        let dirty = if new || resized { all } else { dirty.unwrap_or(all) };
-        let info = UPDATELAYEREDWINDOWINFO {
-            cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
-            hdcDst: null_mut(),
-            pptDst: std::ptr::null(),
-            psize: &size,
-            hdcSrc: c.dc,
-            pptSrc: &src,
-            crKey: 0,
-            pblend: &BLEND,
-            dwFlags: ULW_ALPHA,
-            prcDirty: &dirty,
-        };
-        if unsafe { UpdateLayeredWindowIndirect(self.hwnd, &info) } == 0 {
-            // (sent whole the next time)
-            self.failures += 1;
-            self.cells = None;
+        for part in &dirty {
+            let info = UPDATELAYEREDWINDOWINFO {
+                cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+                hdcDst: null_mut(),
+                pptDst: std::ptr::null(),
+                psize: &size,
+                hdcSrc: c.dc,
+                pptSrc: &src,
+                crKey: 0,
+                pblend: &BLEND,
+                dwFlags: ULW_ALPHA,
+                prcDirty: part,
+            };
+            if unsafe { UpdateLayeredWindowIndirect(self.hwnd, &info) } == 0 {
+                // (sent whole the next time)
+                self.failures += 1;
+                self.cells = None;
+                return;
+            }
         }
     }
 
@@ -307,6 +337,32 @@ pub fn work_area_at(x: f64, y: f64) -> (Rect, f64) {
         let scale = if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) == 0 { dx as f64 / 96.0 } else { 1.0 };
         (rect, scale)
     }
+}
+
+/// One of the screens: all of it, the part without the taskbar, and its scale.
+#[allow(dead_code)] // (only games use it, not Blip)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub full: Rect,
+    pub work: Rect,
+    pub scale: f64,
+}
+
+/// Every screen there is.
+#[allow(dead_code)] // (only games use it, not Blip)
+pub fn screens() -> Vec<Screen> {
+    use windows_sys::Win32::Foundation::LPARAM;
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HMONITOR};
+    unsafe extern "system" fn each(_: HMONITOR, _: HDC, r: *mut RECT, list: LPARAM) -> windows_sys::Win32::Foundation::BOOL {
+        let r = *r;
+        let full = Rect { left: r.left as f64, top: r.top as f64, right: r.right as f64, bottom: r.bottom as f64 };
+        let (work, scale) = work_area_at((full.left + full.right) / 2.0, (full.top + full.bottom) / 2.0);
+        (*(list as *mut Vec<Screen>)).push(Screen { full, work, scale });
+        1
+    }
+    let mut list: Vec<Screen> = vec![];
+    unsafe { EnumDisplayMonitors(null_mut(), std::ptr::null(), Some(each), &mut list as *mut Vec<Screen> as LPARAM) };
+    list
 }
 
 /// Mouse position on screen, physical pixels.

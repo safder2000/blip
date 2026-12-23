@@ -19,6 +19,8 @@ pub struct Overlay {
     shown: bool,
     /// let clicks through see-through pixels (pet, poop) or catch them all (menu, cards)
     pub click_through: bool,
+    /// let every click through, wherever it's drawn
+    ghost: bool,
 }
 
 pub fn attrs(w: i32, h: i32, x: i32, y: i32) -> winit::window::WindowAttributes {
@@ -50,12 +52,19 @@ impl Overlay {
         let mut surface = platform::Surface::new(&window);
         // the pet and its poops never take focus (only the menu and cards ask for it)
         surface.no_activate = click_through;
-        Some(Overlay { window, surface, x, y, w, h, shown: false, click_through })
+        Some(Overlay { window, surface, x, y, w, h, shown: false, click_through, ghost: false })
     }
 
     /// Cards: shown and clicked without taking focus from your app.
     pub fn set_no_activate(&mut self, on: bool) {
         self.surface.no_activate = on;
+    }
+
+    /// Only for looking at: every click goes to what's behind it.
+    #[allow(dead_code)] // (only games use it, not Blip)
+    pub fn never_catch_clicks(&mut self) {
+        self.ghost = true;
+        let _ = self.window.set_cursor_hittest(false);
     }
 
     pub fn id(&self) -> WindowId {
@@ -79,12 +88,21 @@ impl Overlay {
     /// suits a big window that moves all the time (a game's). Catches every click.
     #[allow(dead_code)] // (only games use it, not Blip)
     pub fn present_cells(&mut self, cv: &Canvas, p: i32, x: i32, y: i32) {
-        (self.x, self.y, self.w, self.h) = (x, y, cv.w * p, cv.h * p);
+        self.present_part(cv, (0, 0, cv.w, cv.h), p, x, y);
+    }
+
+    /// The same for a part of `cv`: (x, y, w, h).
+    #[allow(dead_code)] // (only games use it, not Blip)
+    pub fn present_part(&mut self, cv: &Canvas, part: (i32, i32, i32, i32), p: i32, x: i32, y: i32) {
+        let (px, py, w, h) = part;
+        (self.x, self.y, self.w, self.h) = (x, y, w * p, h * p);
         if !self.shown {
             self.shown = self.surface.show(&self.window);
         }
-        self.surface.present_cells(&cv.px, cv.w, cv.h, p, x, y);
-        self.surface.set_click_through_at_cursor(true);
+        self.surface.present_cells(&cv.px[(py * cv.w + px) as usize..], cv.w, w, h, p, x, y);
+        if !self.ghost {
+            self.surface.set_click_through_at_cursor(true);
+        }
     }
 
     /// Like `present` for a picture that's on screen already: only its place may have changed.

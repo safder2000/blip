@@ -1,5 +1,9 @@
 //! Plasma's looks. Everything is drawn small, a canvas pixel a cell, and blown up when it's shown
-//! (`Overlay::present_cells`), so a whole-chamber glow costs next to nothing.
+//! (`Overlay::present_cells`), so a glow all over the screen costs next to nothing.
+//!
+//! On the desktop only what's part of the game is drawn, the rest stays see-through. What's behind
+//! it can be anything, so light alone won't do: everything that glows has a dark edge, and shows on
+//! a white page as well as on a black one. In the box light simply adds up.
 //!
 //! The plasma is a sheet of heat: the bolt writes "white hot" wherever it goes, every cell cools
 //! down on its own, and a cell's colour depends on how hot it is (white, then the bolt's colour,
@@ -9,8 +13,8 @@ use blip_core::Rng;
 use blip_pet::sprites::{Sprite, GH};
 use blip_ui::Canvas;
 
-use super::games::fx::{color, fill, mix, text};
-use super::world::{Kind, Level, FLOOR, H, LEFT, RIGHT, TOP, W};
+use super::games::fx::{color, fill, mix, text, OUT};
+use super::world::{Block, Court, Kind, Level, Room, FLOOR, H, LEFT, RIGHT, TOP, W};
 
 pub const CYAN: u32 = 0x35e4ff;
 const VIOLET: u32 = 0x7d5cff;
@@ -25,9 +29,14 @@ const HOT: f32 = 1000.0;
 /// a trail cools to a third in this many seconds
 const COOL: f64 = 0.42;
 
+/// how long a level's walls take to come in from the screen's edges, and the last one's to leave
+pub const COMES: f64 = 0.62;
+const LEAVES: f64 = 0.26;
+
 /// The colours heat goes through, one row for each hue: 0 is the bolt's cyan, 2..=6 are the
-/// multipliers' colours, 7 is red (a void).
-fn heat_colors() -> Vec<[u32; 256]> {
+/// multipliers' colours, 7 is red (a void). In the box they're added to what's there; over the
+/// desktop they cover it, from a white core to a dark violet haze.
+fn heat_colors(boxed: bool) -> Vec<[u32; 256]> {
     (0..8u64)
         .map(|h| {
             let c = match h {
@@ -40,6 +49,13 @@ fn heat_colors() -> Vec<[u32; 256]> {
             let cold = mix(low, DEEP, 0.7);
             std::array::from_fn(|i| {
                 let t = i as f64 / 255.0;
+                if !boxed {
+                    return match t {
+                        t if t > 0.72 => ink(mix(c, 0xffffff, ((t - 0.72) / 0.2).min(1.0)), 1.0),
+                        t if t > 0.34 => ink(mix(low, c, ((t - 0.34) / 0.3).min(1.0)), 0.8 + 0.2 * (t - 0.34) / 0.38),
+                        t => ink(mix(cold, low, t / 0.34), 0.8 * (t / 0.34).powf(0.9)),
+                    };
+                }
                 match t {
                     t if t > 0.7 => mix(c, 0xffffff, ((t - 0.7) / 0.2).min(1.0)),
                     t if t > 0.3 => mix(low, c, (t - 0.3) / 0.4),
@@ -78,14 +94,38 @@ struct Pop {
     c: u32,
 }
 
+/// One of a level's blocks on the desktop, drawn once.
+struct Piece {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    px: Vec<u32>,
+    /// the screen it's on: it doesn't show anywhere else
+    room: Room,
+    /// how far off it starts, out of sight
+    from: (f64, f64),
+    edges: Vec<((f64, f64), (f64, f64))>,
+    hue: u8,
+    here: bool,
+}
+
 pub struct Stage {
-    /// the chamber with its walls, drawn once a level
+    boxed: bool,
+    w: i32,
+    h: i32,
+    /// the box with its walls, drawn once a level
     back: Vec<u32>,
+    /// on the desktop: the level's blocks, and the last one's on their way out
+    pieces: Vec<Piece>,
+    gone: Vec<Piece>,
+    /// since the blocks changed
+    t: f64,
     voids: Vec<usize>,
     heat: Vec<f32>,
     hue: Vec<u8>,
-    /// rows with any heat in them
-    warm: Vec<bool>,
+    /// the part of every row with any heat in it
+    warm: Vec<(i32, i32)>,
     colors: Vec<[u32; 256]>,
     sparks: Vec<Spark>,
     rings: Vec<Ring>,
@@ -94,8 +134,29 @@ pub struct Stage {
     shake: f64,
 }
 
+/// A cell of the box.
 fn at(x: i32, y: i32) -> usize {
     (y * W + x) as usize
+}
+
+/// A colour with some strength, ready to lay over what's there.
+fn ink(c: u32, a: f64) -> u32 {
+    let a = (a.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let part = |s: u32| (((c >> s) & 255) * a / 255) << s;
+    (a << 24) | part(16) | part(8) | part(0)
+}
+
+/// Lay it over.
+fn over(d: u32, src: u32) -> u32 {
+    let keep = 255 - (src >> 24);
+    match keep {
+        0 => src,
+        255 => d,
+        _ => {
+            let (rb, ag) = (d & 0x00ff_00ff, (d >> 8) & 0x00ff_00ff);
+            src + (((rb * keep) >> 8) & 0x00ff_00ff) + (((ag * keep) >> 8) & 0x00ff_00ff) * 256
+        }
+    }
 }
 
 fn add(d: u32, c: u32) -> u32 {
@@ -111,57 +172,94 @@ fn off_line(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
 }
 
 impl Stage {
-    pub fn new(l: &Level) -> Stage {
-        let n = (W * H) as usize;
+    pub fn new(c: &Court, l: &Level) -> Stage {
+        let (w, h) = c.size();
+        let n = (w * h) as usize;
         let mut s = Stage {
+            boxed: c.boxed,
+            w,
+            h,
             back: vec![],
+            pieces: vec![],
+            gone: vec![],
+            t: 9.0,
             voids: vec![],
             heat: vec![0.0; n],
             hue: vec![0; n],
-            warm: vec![false; H as usize],
-            colors: heat_colors(),
+            warm: vec![(0, 0); h as usize],
+            colors: heat_colors(c.boxed),
             sparks: vec![],
             rings: vec![],
             pops: vec![],
             rng: Rng::new(),
             shake: 0.0,
         };
-        s.set(l);
+        s.set(c, l);
         s
     }
 
-    /// Draw the chamber for a level.
-    pub fn set(&mut self, l: &Level) {
-        self.back = back(l);
-        self.voids = (0..(W * H) as usize)
-            .filter(|i| {
-                let (x, y) = ((*i as i32 % W) as f64 + 0.5, (*i as i32 / W) as f64 + 0.5);
-                l.blocks.iter().any(|b| b.kind == Kind::Void && b.distance(x, y) == 0.0)
-            })
-            .collect();
+    /// A new level: the box is drawn again; on the desktop its blocks come in, and the old ones go.
+    pub fn set(&mut self, c: &Court, l: &Level) {
+        self.voids = vec![];
+        if self.boxed {
+            self.back = back(l);
+        } else {
+            self.clear();
+            self.pieces = l.blocks.iter().filter(|b| b.kind != Kind::Edge).filter_map(|b| piece(b, c)).collect();
+        }
+        for b in l.blocks.iter().filter(|b| b.kind == Kind::Void) {
+            let span = |f: fn(&(f64, f64)) -> f64, most: i32| b.pts.iter().map(f).fold((most, 0), |s, v| (s.0.min(v as i32), s.1.max(v.ceil() as i32).min(most)));
+            let ((x0, x1), (y0, y1)) = (span(|p| p.0, self.w), span(|p| p.1, self.h));
+            for (x, y) in (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))) {
+                if b.distance(x as f64 + 0.5, y as f64 + 0.5) == 0.0 {
+                    self.voids.push((y * self.w + x) as usize);
+                }
+            }
+        }
         self.sparks.clear();
         self.pops.clear();
+    }
+
+    /// Everything goes back to where it came from.
+    pub fn clear(&mut self) {
+        self.gone = std::mem::take(&mut self.pieces);
+        self.voids.clear();
+        self.t = 0.0;
     }
 
     // ------------------------------------------------ heat
     /// Heat along a line: `hot` 0..1 in the middle, fading out `wide` cells to each side.
     pub fn burn(&mut self, a: (f64, f64), b: (f64, f64), wide: f64, hot: f64, hue: u8) {
-        let (x0, x1) = ((a.0.min(b.0) - wide).max(LEFT - 1.0) as i32, (a.0.max(b.0) + wide).min(RIGHT + 1.0) as i32);
-        let (y0, y1) = ((a.1.min(b.1) - wide).max(TOP - 1.0) as i32, (a.1.max(b.1) + wide).min(FLOOR + 1.0) as i32);
-        for y in y0..=y1.min(H - 1) {
-            for x in x0..=x1.min(W - 1) {
+        let (left, right, top, floor) = if self.boxed { (LEFT - 1.0, RIGHT + 1.0, TOP - 1.0, FLOOR + 1.0) } else { (0.0, self.w as f64, 0.0, self.h as f64) };
+        let (y0, y1) = ((a.1.min(b.1) - wide).max(top) as i32, (a.1.max(b.1) + wide).min(floor) as i32);
+        let (ex, ey) = (b.0 - a.0, b.1 - a.1);
+        for y in y0..=y1.min(self.h - 1) {
+            // only the part of this row that's near the line
+            let (mut k0, mut k1) = (0.0f64, 1.0f64);
+            if ey.abs() > 1e-6 {
+                let (p, q) = ((y as f64 - wide - a.1) / ey, (y as f64 + 1.0 + wide - a.1) / ey);
+                (k0, k1) = (p.min(q).clamp(0.0, 1.0), p.max(q).clamp(0.0, 1.0));
+            }
+            let (p, q) = (a.0 + ex * k0, a.0 + ex * k1);
+            let (x0, x1) = ((p.min(q) - wide).max(left) as i32, ((p.max(q) + wide).min(right) as i32).min(self.w - 1));
+            let mut hit = (i32::MAX, 0);
+            for x in x0..=x1 {
                 let d = off_line((x as f64 + 0.5, y as f64 + 0.5), a, b);
                 if d >= wide {
                     continue;
                 }
                 let k = 1.0 - d / wide;
                 let h = HOT * (hot * (k * 1.6).min(1.0) * k.sqrt()) as f32;
-                let i = at(x, y);
+                let i = (y * self.w + x) as usize;
                 if h > self.heat[i] {
                     self.heat[i] = h;
                     self.hue[i] = hue;
-                    self.warm[y as usize] = true;
+                    hit = (hit.0.min(x), x + 1);
                 }
+            }
+            if hit.1 > 0 {
+                let w = &mut self.warm[y as usize];
+                *w = if w.1 > w.0 { (w.0.min(hit.0), w.1.max(hit.1)) } else { hit };
             }
         }
     }
@@ -219,25 +317,44 @@ impl Stage {
     }
 
     pub fn busy(&self) -> bool {
-        self.shake > 0.0 || !self.sparks.is_empty() || !self.rings.is_empty() || !self.pops.is_empty() || self.warm.iter().any(|w| *w)
+        self.shake > 0.0 || !self.sparks.is_empty() || !self.rings.is_empty() || !self.pops.is_empty() || self.warm.iter().any(|w| w.1 > w.0) || (!self.boxed && self.t < COMES + 0.1)
     }
 
     /// Let `dt` seconds pass: heat cools, sparks fly.
     pub fn pass(&mut self, dt: f64) {
         let keep = (-dt / COOL).exp() as f32;
         let less = (110.0 * dt) as f32;
-        for y in 0..H as usize {
-            if !self.warm[y] {
+        for (y, warm) in self.warm.iter_mut().enumerate() {
+            if warm.1 <= warm.0 {
                 continue;
             }
-            let mut any = false;
-            for h in &mut self.heat[y * W as usize..(y + 1) * W as usize] {
+            let row = y * self.w as usize;
+            let mut left = (i32::MAX, 0);
+            for (x, h) in self.heat[row + warm.0 as usize..row + warm.1 as usize].iter_mut().enumerate() {
                 if *h > 0.0 {
                     *h = (*h * keep - less).max(0.0);
-                    any |= *h > 0.0;
+                    if *h > 0.0 {
+                        let x = warm.0 + x as i32;
+                        left = (left.0.min(x), x + 1);
+                    }
                 }
             }
-            self.warm[y] = any;
+            *warm = if left.1 > 0 { left } else { (0, 0) };
+        }
+        self.t += dt;
+        if self.t > LEAVES {
+            self.gone.clear();
+        }
+        // a wall that's in its place lights up for a moment
+        let mut lit = vec![];
+        for (i, p) in self.pieces.iter_mut().enumerate() {
+            if !p.here && self.t >= arrives(i) {
+                p.here = true;
+                lit.extend(p.edges.iter().map(|e| (*e, p.hue)));
+            }
+        }
+        for ((a, b), hue) in lit {
+            self.burn(a, b, 3.4, 0.7, hue);
         }
         let drag = (-dt * 3.0).exp();
         self.sparks.retain_mut(|s| {
@@ -262,20 +379,37 @@ impl Stage {
     }
 
     // ------------------------------------------------ painting
-    /// The chamber, a bit darker while something charges up (`dark` 0..1).
+    /// What's behind everything: the box, a bit darker while something charges up (`dark` 0..1);
+    /// on the desktop just the level's blocks.
     pub fn paint_back(&mut self, cv: &mut Canvas, dark: f64, now: f64) {
-        cv.px.copy_from_slice(&self.back);
-        if dark > 0.0 {
-            let k = 256 - (dark * 120.0) as u32;
-            for p in cv.px.iter_mut() {
-                let (rb, g) = (*p & 0x00ff_00ff, *p & 0x0000_ff00);
-                *p = (*p & 0xff00_0000) | (((rb * k) >> 8) & 0x00ff_00ff) | (((g * k) >> 8) & 0x0000_ff00);
-            }
-        }
         // a void crawls, slowly
         let tick = (now * 9.0) as u32;
+        let crawl = |i: usize| (i as u32).wrapping_mul(2_654_435_761).wrapping_add(tick.wrapping_mul(0x9e37_79b9)).rotate_left(13).wrapping_mul(0x85eb_ca6b) >> 24;
+        if self.boxed {
+            cv.px.copy_from_slice(&self.back);
+            if dark > 0.0 {
+                let k = 256 - (dark * 120.0) as u32;
+                for p in cv.px.iter_mut() {
+                    let (rb, g) = (*p & 0x00ff_00ff, *p & 0x0000_ff00);
+                    *p = (*p & 0xff00_0000) | (((rb * k) >> 8) & 0x00ff_00ff) | (((g * k) >> 8) & 0x0000_ff00);
+                }
+            }
+        } else {
+            cv.px.fill(0);
+            for p in &self.gone {
+                let k = (self.t / LEAVES).min(1.0);
+                p.paint(cv, k * k);
+            }
+            for (i, p) in self.pieces.iter().enumerate() {
+                let k = 1.0 - ((arrives(i) - self.t) / FLIES).clamp(0.0, 1.0);
+                p.paint(cv, (1.0 - k).powi(3));
+            }
+            if self.t < COMES {
+                return;
+            }
+        }
         for i in &self.voids {
-            let r = (*i as u32).wrapping_mul(2_654_435_761).wrapping_add(tick.wrapping_mul(0x9e37_79b9)).rotate_left(13).wrapping_mul(0x85eb_ca6b) >> 24;
+            let r = crawl(*i);
             if r > 236 {
                 cv.px[*i] = 0xff00_0000 | mix(0x3a0618, RED, (r - 236) as f64 / 19.0);
             }
@@ -283,15 +417,13 @@ impl Stage {
     }
 
     pub fn paint_heat(&self, cv: &mut Canvas) {
-        for y in 0..H as usize {
-            if !self.warm[y] {
-                continue;
-            }
-            for i in y * W as usize..(y + 1) * W as usize {
+        for (y, warm) in self.warm.iter().enumerate() {
+            let row = y * self.w as usize;
+            for i in row + warm.0 as usize..row + warm.1 as usize {
                 let h = self.heat[i];
                 if h >= 4.0 {
                     let c = self.colors[self.hue[i] as usize & 7][(h * 0.255) as usize & 255];
-                    cv.px[i] = add(cv.px[i], c);
+                    cv.px[i] = if self.boxed { add(cv.px[i], c) } else { over(cv.px[i], c) };
                 }
             }
         }
@@ -323,11 +455,16 @@ impl Stage {
             let a = (255.0 * ((0.8 - p.age) / 0.25).min(1.0)) as u32;
             let up = 12.0 * (1.0 - (1.0 - p.age / 0.8).powi(3));
             let w = blip_pet::pixfont::text_width(&p.what, 1);
-            text(cv, (p.x as i32 - w / 2).clamp(7, W - 8 - w), ((p.y - up) as i32 - 3).clamp(20, H - 14), &p.what, 1, p.c, a);
+            text(cv, (p.x as i32 - w / 2).clamp(7, (self.w - 8 - w).max(7)), ((p.y - up) as i32 - 3).clamp(if self.boxed { 20 } else { 4 }, self.h - 14), &p.what, 1, p.c, a);
         }
     }
 
-    /// Everything shifted a little, when something hits hard.
+    /// How far everything's shifted right now, in parts of a cell: on the desktop the windows are.
+    pub fn shaken(&mut self) -> (f64, f64) {
+        if self.shake <= 0.0 { (0.0, 0.0) } else { (self.rng.range(-self.shake, self.shake), self.rng.range(-self.shake, self.shake)) }
+    }
+
+    /// Everything in the box shifted a little, when something hits hard.
     pub fn paint_shake(&mut self, cv: &mut Canvas) {
         if self.shake <= 0.0 {
             return;
@@ -347,7 +484,80 @@ impl Stage {
     }
 }
 
-/// The empty chamber with a level's walls.
+/// a wall flies in for this long, each a little later than the last
+const FLIES: f64 = 0.34;
+fn arrives(i: usize) -> f64 {
+    (0.1 + 0.045 * i as f64).min(COMES - FLIES) + FLIES
+}
+
+impl Piece {
+    /// `k` of the way out of sight.
+    fn paint(&self, cv: &mut Canvas, k: f64) {
+        let (dx, dy) = ((self.from.0 * k).round() as i32, (self.from.1 * k).round() as i32);
+        let r = &self.room;
+        let (x0, x1) = (r.left.round() as i32, (r.right.ceil() as i32).min(cv.w));
+        for y in 0..self.h {
+            let to = self.y + y + dy;
+            if to < r.top.floor() as i32 || to >= r.floor.ceil() as i32 || to < 0 || to >= cv.h {
+                continue;
+            }
+            for x in 0..self.w {
+                let at = self.x + x + dx;
+                if at >= x0 && at < x1 {
+                    let (src, i) = (self.px[(y * self.w + x) as usize], (to * cv.w + at) as usize);
+                    cv.px[i] = over(cv.px[i], src);
+                }
+            }
+        }
+    }
+}
+
+/// Draw a block for the desktop: a solid thing with a bright rim and a dark edge.
+fn piece(b: &Block, c: &Court) -> Option<Piece> {
+    let room = c.rooms[..c.screens].iter().copied().find(|r| b.pts.iter().all(|p| r.has(p.0, p.1)))?;
+    let span = |f: fn(&(f64, f64)) -> f64| b.pts.iter().map(f).fold((f64::MAX, f64::MIN), |s, v| (s.0.min(v), s.1.max(v)));
+    let ((x0, x1), (y0, y1)) = (span(|p| p.0), span(|p| p.1));
+    let (x, y) = (x0.floor() as i32 - 4, y0.floor() as i32 - 4);
+    let (w, h) = (x1.ceil() as i32 + 4 - x, y1.ceil() as i32 + 4 - y);
+    let edges: Vec<_> = b.edges().filter(|(p, q)| !along(*p, *q, &room)).collect();
+    let void = b.kind == Kind::Void;
+    let rim = if void { RED } else { VIOLET };
+    let mut px = vec![0; (w * h) as usize];
+    for i in 0..w * h {
+        let p = ((x + i % w) as f64 + 0.5, (y + i / w) as f64 + 0.5);
+        let d = b.distance(p.0, p.1);
+        px[i as usize] = if d > 0.0 {
+            match d {
+                d if d < 1.2 => ink(OUT, 0.85),
+                d if d < 4.0 => ink(mix(OUT, rim, 0.6), 0.3 * (1.0 - (d - 1.2) / 2.8)),
+                _ => 0,
+            }
+        } else {
+            let deep = edges.iter().map(|(a, b)| off_line(p, *a, *b)).fold(f64::MAX, f64::min);
+            match (void, deep) {
+                (false, d) if d < 1.0 => ink(mix(rim, 0xffffff, 0.45), 1.0),
+                (false, d) if d < 2.0 => ink(rim, 1.0),
+                (false, d) if d < 3.0 => ink(mix(0x1d1450, rim, 0.35), 0.97),
+                (false, _) => ink(if (i % w + i / w).rem_euclid(7) == 0 { 0x3a2c90 } else { 0x241a60 }, 0.92),
+                (true, d) if d < 1.0 => ink(mix(rim, 0xffffff, 0.2), 1.0),
+                (true, _) => ink(0x14020a, 1.0),
+            }
+        };
+    }
+    // it comes from the nearest edge of the screen
+    let ways = [
+        (x0 - room.left, (room.left - x1 - 5.0, 0.0), (room.left - 1.0, (y0 + y1) / 2.0)),
+        (room.right - x1, (room.right - x0 + 5.0, 0.0), (room.right + 1.0, (y0 + y1) / 2.0)),
+        (y0 - room.top, (0.0, room.top - y1 - 5.0), ((x0 + x1) / 2.0, room.top - 1.0)),
+        (room.floor - y1, (0.0, room.floor - y0 + 5.0), ((x0 + x1) / 2.0, room.floor + 1.0)),
+    ];
+    // (not from where another screen goes on, if it can be helped)
+    let open = |p: (f64, f64)| if c.room_at(p.0, p.1).is_some() { 1e6 } else { 0.0 };
+    let from = ways.iter().min_by(|a, b| (a.0 + open(a.2)).total_cmp(&(b.0 + open(b.2))))?.1;
+    Some(Piece { x, y, w, h, px, room, from, edges, hue: if void { 7 } else { 6 }, here: false })
+}
+
+/// The empty box with a level's walls.
 fn back(l: &Level) -> Vec<u32> {
     let mut px = vec![0u32; (W * H) as usize];
     let bar = TOP as i32 - 2;
@@ -407,7 +617,7 @@ fn back(l: &Level) -> Vec<u32> {
                         (Kind::Wall, d) if d < 1.0 => mix(edge, 0xffffff, 0.45),
                         (Kind::Wall, d) if d < 2.0 => edge,
                         (Kind::Wall, d) if d < 3.0 => mix(0x1d1450, edge, 0.35),
-                        (Kind::Wall, _) => if (x + y) % 7 == 0 { 0x2c2070 } else { 0x1d1450 },
+                        (Kind::Wall | Kind::Edge, _) => if (x + y) % 7 == 0 { 0x2c2070 } else { 0x1d1450 },
                         (Kind::Void, d) if d < 1.0 => mix(edge, 0xffffff, 0.2),
                         (Kind::Void, _) => 0x14020a,
                     };
@@ -421,38 +631,51 @@ fn back(l: &Level) -> Vec<u32> {
 }
 
 fn on_frame(p: (f64, f64), q: (f64, f64)) -> bool {
+    along(p, q, &Room { left: LEFT, top: TOP, right: RIGHT, floor: FLOOR })
+}
+
+/// This side lies against an edge of the room.
+fn along(p: (f64, f64), q: (f64, f64), r: &Room) -> bool {
     let same = |a: f64, b: f64, v: f64| (a - v).abs() < 0.5 && (b - v).abs() < 0.5;
-    same(p.0, q.0, LEFT) || same(p.0, q.0, RIGHT) || same(p.1, q.1, TOP) || same(p.1, q.1, FLOOR)
+    same(p.0, q.0, r.left) || same(p.0, q.0, r.right) || same(p.1, q.1, r.top) || same(p.1, q.1, r.floor)
 }
 
 /// The portal: a warm swirl in a cold place. `open` 0..1 (it can close), `glow` how excited it is.
-pub fn portal(cv: &mut Canvas, l: &Level, now: f64, open: f64, glow: f64) {
+pub fn portal(cv: &mut Canvas, c: &Court, l: &Level, now: f64, open: f64, glow: f64) {
     if open <= 0.02 {
         return;
     }
     let (px, py) = l.portal;
-    let r = ((l.portal_r + 1.0) * open + (now * 3.1).sin() * 0.5).max(1.0);
-    let out = r + 6.0 + 5.0 * glow;
-    for y in (py - out) as i32..=(py + out) as i32 {
-        for x in (px - out) as i32..=(px + out) as i32 {
-            if x < LEFT as i32 || x >= RIGHT as i32 || y < TOP as i32 || y >= FLOOR as i32 {
-                continue;
-            }
+    // (as big as it is to the bolt, a little dressed up)
+    let u = if c.boxed { 1.0 } else { (l.portal_r / 15.0).max(1.0) };
+    let r = ((l.portal_r + 1.0) * open + (now * 3.1).sin() * 0.5 * u).max(1.0);
+    let out = r + (6.0 + 5.0 * glow) * u;
+    let (x0, x1, y0, y1) = if c.boxed { (LEFT as i32, RIGHT as i32, TOP as i32, FLOOR as i32) } else { (0, cv.w, 0, cv.h) };
+    for y in ((py - out) as i32).max(y0)..((py + out) as i32 + 1).min(y1) {
+        for x in ((px - out) as i32).max(x0)..((px + out) as i32 + 1).min(x1) {
             let (dx, dy) = (x as f64 + 0.5 - px, y as f64 + 0.5 - py);
             let (d, a) = (dx.hypot(dy), dy.atan2(dx));
-            let i = at(x, y);
+            let i = (y * cv.w + x) as usize;
             if d > r + 1.0 {
                 let k = 1.0 - (d - r - 1.0) / (out - r - 1.0);
-                if k > 0.0 {
-                    cv.px[i] = add(cv.px[i], mix(0, mix(PINK, WARM, 0.5), k * k * (0.42 + 0.5 * glow)));
+                if k <= 0.0 {
+                    continue;
                 }
-            } else if d > r - 1.2 {
+                let c1 = mix(PINK, WARM, 0.5);
+                cv.px[i] = if c.boxed {
+                    add(cv.px[i], mix(0, c1, k * k * (0.42 + 0.5 * glow)))
+                } else if d < r + 2.2 {
+                    over(cv.px[i], ink(mix(0x2a0a2e, c1, 0.6 * glow), 0.9))
+                } else {
+                    over(cv.px[i], ink(mix(0x8a1c5a, c1, 0.4 + 0.6 * k), k * k * (0.5 + 0.4 * glow)))
+                };
+            } else if d > r - 1.2 * u {
                 let t = 0.5 + 0.5 * (a * 2.0 - now * (4.0 + 5.0 * glow)).sin();
                 cv.px[i] = 0xff00_0000 | mix(mix(PINK, WARM, t), 0xffffff, 0.25 + 0.5 * glow * t);
             } else {
                 // arms of light winding inwards
                 let k = d / r;
-                let arm = (0.5 + 0.5 * (a * 3.0 + d * 0.75 + now * (5.0 + 8.0 * glow)).sin()).powi(3);
+                let arm = (0.5 + 0.5 * (a * 3.0 + d / u * 0.75 + now * (5.0 + 8.0 * glow)).sin()).powi(3);
                 cv.px[i] = 0xff00_0000 | mix(mix(0x12041f, 0x3b0a45, k), mix(PINK, WARM, k), arm * (0.25 + 0.65 * k));
             }
         }
@@ -471,14 +694,40 @@ pub struct Held {
     pub loaded: bool,
 }
 
-/// The slingshot: two emitters that turn to face the shot, a band of light between them, on a
-/// little hovering base.
-pub fn sling(cv: &mut Canvas, l: &Level, h: &Held, now: f64) {
-    let (ax, ay) = l.sling;
+/// The slingshot: two emitters that turn to face the shot, a band of light between them. In the
+/// box it's on a little hovering base, on the desktop on a post, standing on `ground`.
+pub fn sling(cv: &mut Canvas, sling: (f64, f64), ground: Option<f64>, h: &Held, now: f64) {
+    let (ax, ay) = sling;
     let bob = (now * 2.2).sin() * 0.8;
+    if let Some(ground) = ground {
+        let (x, y0, y1) = (ax as i32, ay as i32 + 12, ground as i32);
+        // foot, post, and its light going up with the charge
+        fill(cv, x - 9, y1 - 4, x + 10, y1, OUT, 255);
+        fill(cv, x - 3, y0 - 1, x + 4, y1 - 3, OUT, 255);
+        fill(cv, x - 8, y1 - 3, x + 9, y1 - 1, 0x6a62b8, 255);
+        fill(cv, x - 8, y1 - 3, x + 9, y1 - 2, 0xd6d2ff, 255);
+        fill(cv, x - 2, y0, x + 3, y1 - 3, 0x4a4488, 255);
+        fill(cv, x - 2, y0, x - 1, y1 - 3, 0xb9b4e8, 255);
+        let (n, lit) = ((y1 - 5 - y0).max(1), h.charge * (y1 - 5 - y0) as f64);
+        for i in 0..n {
+            let on = (i as f64) < lit;
+            let c = if on { mix(CYAN, 0xffffff, 0.3 + 0.7 * h.charge * h.charge) } else { mix(0x2b2560, CYAN, 0.25 + 0.15 * (now * 2.2 - i as f64 * 0.5).sin()) };
+            fill(cv, x, y1 - 4 - i, x + 1, y1 - 3 - i, c, 255);
+        }
+        // the dark edge of the ring and the emitters
+        for i in 0..64 {
+            let a = i as f64 / 64.0 * std::f64::consts::TAU;
+            let (x, y) = ((ax + a.cos() * 11.5).floor() as i32, (ay + a.sin() * 11.5).floor() as i32);
+            fill(cv, x - 1, y, x + 2, y + 1, OUT, 90);
+            fill(cv, x, y - 1, x + 1, y + 2, OUT, 90);
+        }
+    }
     // the hovering base and its light
     let by = ay + 16.0 + bob;
     for i in -8i32..=8 {
+        if ground.is_some() {
+            break;
+        }
         let c = if i.abs() == 8 { 0x4a4488 } else { 0xb9b4e8 };
         fill(cv, ax as i32 + i, by as i32, ax as i32 + i + 1, by as i32 + 2, c, 255);
         if i.abs() < 7 {
@@ -501,10 +750,16 @@ pub fn sling(cv: &mut Canvas, l: &Level, h: &Held, now: f64) {
     let c = mix(mix(VIOLET, CYAN, 0.6), 0xffffff, h.charge * 0.8);
     let hold = if h.loaded { (h.ball.0 - h.dir.0 * 6.5, h.ball.1 - h.dir.1 * 6.5) } else { h.ball };
     for tip in tips {
+        if ground.is_some() {
+            line(cv, (tip.0, tip.1 + 1.0), (hold.0, hold.1 + 1.0), OUT, 170);
+        }
         line(cv, tip, hold, c, 170 + (85.0 * h.charge) as u32);
     }
     for (x, y) in tips {
         let (x, y) = (x as i32, y as i32);
+        if ground.is_some() {
+            fill(cv, x - 3, y - 3, x + 4, y + 4, OUT, 230);
+        }
         fill(cv, x - 2, y - 2, x + 3, y + 3, 0x4a4488, 255);
         fill(cv, x - 1, y - 2, x + 2, y + 3, 0xd6d2ff, 255);
         fill(cv, x, y - 1, x + 1, y + 2, mix(CYAN, 0xffffff, h.charge), 255);
@@ -522,7 +777,8 @@ pub fn line(cv: &mut Canvas, a: (f64, f64), b: (f64, f64), c: u32, alpha: u32) {
 
 /// Dots along a path: `gap` apart, starting `from` cells in, for `len` cells. `look` gives each
 /// one's colour and strength by how far along it is (0..1).
-pub fn dots(cv: &mut Canvas, pts: &[(f64, f64)], from: f64, len: f64, gap: f64, look: impl Fn(f64) -> (u32, u32)) {
+/// With `edge` they have a dark one, to show on anything.
+pub fn dots(cv: &mut Canvas, pts: &[(f64, f64)], from: f64, len: f64, gap: f64, edge: bool, look: impl Fn(f64) -> (u32, u32)) {
     let mut at = from;
     let mut start = 0.0;
     for w in pts.windows(2) {
@@ -531,6 +787,10 @@ pub fn dots(cv: &mut Canvas, pts: &[(f64, f64)], from: f64, len: f64, gap: f64, 
             let k = (at - start) / d.max(1e-9);
             let (x, y) = ((w[0].0 + (w[1].0 - w[0].0) * k) as i32, (w[0].1 + (w[1].1 - w[0].1) * k) as i32);
             let (c, a) = look(at / len);
+            if edge {
+                fill(cv, x - 1, y, x + 2, y + 1, OUT, a * 6 / 10);
+                fill(cv, x, y - 1, x + 1, y + 2, OUT, a * 6 / 10);
+            }
             fill(cv, x, y, x + 1, y + 1, c, a);
             at += gap;
         }
@@ -539,8 +799,19 @@ pub fn dots(cv: &mut Canvas, pts: &[(f64, f64)], from: f64, len: f64, gap: f64, 
 }
 
 /// The energy in the shot, as a ring of arcs around the pet: one for every bounce it can make.
-pub fn charge_ring(cv: &mut Canvas, x: f64, y: f64, energy: u32, charge: f64, now: f64) {
+pub fn charge_ring(cv: &mut Canvas, x: f64, y: f64, energy: u32, charge: f64, edge: bool, now: f64) {
     let n = energy.max(1) as f64;
+    if edge {
+        // something dark behind it
+        for cy in (y - 16.0) as i32..=(y + 16.0) as i32 {
+            for cx in (x - 16.0) as i32..=(x + 16.0) as i32 {
+                let d = (cx as f64 + 0.5 - x).hypot(cy as f64 + 0.5 - y);
+                if (11.2..15.4).contains(&d) {
+                    fill(cv, cx, cy, cx + 1, cy + 1, OUT, 170);
+                }
+            }
+        }
+    }
     for i in 0..72 {
         let k = i as f64 / 72.0;
         let within = (k * n).fract();
@@ -567,8 +838,8 @@ pub fn ball(cv: &mut Canvas, g: &Sprite, x: f64, y: f64, k: f64, white: f64) {
     for (&(cx, cy), &c) in g {
         let (px, py) = (x + (cx as f64 - mx) * k, y + (cy as f64 - my) * k);
         let (px, py) = (px.round() as i32, py.round() as i32);
-        if px >= 0 && py >= 0 && px < W && py < H {
-            cv.px[at(px, py)] = 0xff00_0000 | if white > 0.0 { mix(c, 0xffffff, white) } else { c };
+        if px >= 0 && py >= 0 && px < cv.w && py < cv.h {
+            cv.px[(py * cv.w + px) as usize] = 0xff00_0000 | if white > 0.0 { mix(c, 0xffffff, white) } else { c };
         }
     }
 }

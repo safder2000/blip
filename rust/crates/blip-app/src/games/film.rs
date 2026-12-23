@@ -46,6 +46,27 @@ pub fn shot(win: &'static str, cv: Option<&Canvas>, x: i32, y: i32, p: i32) {
     let _ = f.out.send((line, cv.map(|cv| (f.n, cv.px.to_vec()))));
 }
 
+/// Anybody filming?
+#[allow(dead_code)]
+pub fn on() -> bool {
+    std::env::var_os("BLIP_FILM").is_some()
+}
+
+/// The same for a part of `cv`: (x, y, w, h).
+#[allow(dead_code)] // (not every game needs it)
+pub fn part(win: &'static str, cv: &Canvas, part: (i32, i32, i32, i32), x: i32, y: i32, p: i32) {
+    let (px, py, w, h) = part;
+    if !on() {
+        return;
+    }
+    let mut c = Canvas::new(w, h);
+    for row in 0..h {
+        let from = ((py + row) * cv.w + px) as usize;
+        c.px[(row * w) as usize..((row + 1) * w) as usize].copy_from_slice(&cv.px[from..from + w as usize]);
+    }
+    shot(win, Some(&c), x, y, p);
+}
+
 fn write(dir: PathBuf, shots: std::sync::mpsc::Receiver<Shot>) {
     let _ = std::fs::create_dir_all(&dir);
     let Ok(mut list) = std::fs::File::create(dir.join("film.txt")) else { return };

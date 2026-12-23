@@ -133,12 +133,18 @@ special one (6 at most). The odds come from simulated play with a person's wobbl
 (`hoops/odds.rs`). Up through the hoop and back down again is one shot. The whole ball has to come
 out over the rim: poking it up into the net and falling back is an ordinary basket.
 
-**Plasma** (10 coins). A super-powered slingshot. A chamber of light unfolds on the taskbar; the pet
-runs over, hops into the slingshot floating in it and curls up. Press on it, pull back and hold: it
+**Plasma** (10 coins). A super-powered slingshot, played right on the desktop. The slingshot stands on
+the taskbar at the left like Hoops' own; walls slide in from the edges of the screen and a portal
+opens somewhere on it. The pet runs over, hops in and curls up. Press on it, pull back and hold: it
 charges for about a second, pulling light in, one arc of its ring for every bounce the shot will
-have in it. Let go and the pet is off like a bolt, more than twice as fast as the hardest throw in
-Hoops, leaving a trail of plasma that turns hotter with every bounce and takes over a second to fade.
-Off the walls, and into the portal.
+have in it. Let go and the pet is off across the whole screen like a bolt, far faster than the
+hardest throw in Hoops, off the real edges and the walls, leaving a trail of plasma that turns hotter
+with every bounce and takes over a second to fade. Into the portal.
+
+There's no board and no background: only the game's own things are drawn, over whatever is open, and
+only the slingshot, the pet and the little label by it can be clicked. Everything else goes on
+working as always, right through the walls. The trail has a dark haze around it so it shows on a
+white page as well as on a dark one.
 
 - **Never straight.** Walls, corners, slopes and diamonds are always in the way of the direct shot,
   so you bank it. Red voids swallow the pet instead of bouncing it.
@@ -149,16 +155,33 @@ Off the walls, and into the portal.
   Working out the rest is the fun. The last miss stays on as a faint line to correct from, and
   after every 4 misses the dots reach one bounce further, so nobody stays stuck.
 - **Let go too early** and the shot has fewer bounces in it and fizzles out ("HOLD LONGER!").
-- **Levels.** 1-10 are made by hand, one idea at a time. From 11 on they're made up from their own
-  number: walls go up at random and a solver tries every angle, all the way round, until there's a
+- **Levels.** Laid out for the screen they're played on, whatever its size and shape. 1-10 are made
+  by hand, one idea at a time, and fitted to the screen (where one can't be, it's made up instead).
+  From 11 on they're made up from their own number: walls go up at random and a solver tries every angle, all the way round, until there's a
   level with a way in that's wide enough to aim for, enough bounces, never a straight shot, and
   no more than a few lucky angles. Hard levels (11+) need 2-3 bounces and expert ones (21+) leave the
   least room. The next level comes by itself; next time you go on where you stopped, with the same
   number of tries.
-- A miss costs nothing: the pet drops, blinks out and is back in the slingshot in half a second.
+- A miss costs nothing: the pet vanishes in a puff and pops up in the slingshot a tenth of a second
+  later, as in Hoops. Pressing on it or the slingshot once it has landed does the same at once. About
+  once in 6 misses, when nothing's in its way, it runs back by itself.
 
-Right-click or the x stops; drag the chamber by its top edge to put it anywhere, on any screen.
-Buddies see the last level you did. It's its own small program too (`blip-plasma`).
+Right-click or the x by the score stops. Drag the slingshot by its post to the other side of the
+screen or onto another one: the level is laid out anew there. Buddies see the last level you did.
+It's its own small program too (`blip-plasma`).
+
+The gear next to the score has two switches, both off to begin with and both remembered:
+
+- **Use all my screens** (only there with more than one). The bolt flies from one screen to the next
+  where their edges touch, over a taskbar in between too, and bounces where there's no neighbour.
+  Screens of different sizes leave corners nobody can see; those are solid, and nothing needed to
+  win is ever in one. On three levels out of four the portal is on another screen.
+- **Play in a box.** A chamber of light unfolds on the taskbar with its own slingshot and its own
+  levels, for who'd rather keep the rest of the screen free. Drag it by its top edge. It pays the
+  same out of the same hourly limit, and remembers its own level.
+
+If a screen is plugged in, unplugged or changed during play, the level is laid out again on what's
+there, on a screen that's still there. A shot in the air at that moment doesn't count as a try.
 
 | Shot | Pays |
 | --- | --- |
@@ -184,8 +207,8 @@ from before trick shots pay one coin a line, so an old Blip with a new game, or 
 round, pays exactly what the game showed. New games must do the same: `blip-core/src/games.rs` has
 the rules and the hourly limit, `blip-app/src/games/` the flash, the banner and the coins.
 
-A game that wants to go on next time says how far it has got, `{"keep":"7.2"}` (level 7, 2 tries):
-Blip keeps that text as it is and hands it back with `--keep`.
+A game that wants to go on next time says how far it has got, `{"keep":"7.2 b3.0"}` (Plasma: level 7
+after 2 tries, level 3 in the box): Blip keeps that text as it is and hands it back with `--keep`.
 
 **Another game** is an item in the shop (`coins::ITEMS`), a line in `games::GAMES` (icon, colour, what
 its score is called), a program `blip-<id>` in `blip-app` and its name in `release.yml`. The menu,

@@ -26,6 +26,9 @@ pub struct Surface {
     /// what's on screen: (x, y, w, h, scale), and when its place was last set
     last: Option<(i32, i32, i32, i32, f64)>,
     placed: std::time::Instant,
+    /// the picture `present_cells` showed last
+    #[allow(dead_code)] // (only games use it, not Blip)
+    cells: Vec<u32>,
 }
 
 impl Surface {
@@ -42,7 +45,7 @@ impl Surface {
                 let _: () = msg_send![ns_window, setHasShadow: false];
             }
         }
-        Surface { view, window: window.clone(), scale: window.scale_factor(), passthrough: false, no_activate: false, last: None, placed: std::time::Instant::now() }
+        Surface { view, window: window.clone(), scale: window.scale_factor(), passthrough: false, no_activate: false, last: None, placed: std::time::Instant::now(), cells: vec![] }
     }
 
     /// Make it visible (Blip is an accessory app, so this never activates it).
@@ -77,10 +80,23 @@ impl Surface {
         self.put(pixels, w, h, 1, x, y);
     }
 
-    /// Show a small picture big: w x h `cells`, each p x p physical pixels. macOS blows it up.
+    /// Show a small picture big: w x h `cells` (rows `stride` apart), each p x p physical pixels.
+    /// macOS blows it up. Nothing's sent when it's still the same.
     #[allow(dead_code)] // (only games use it, not Blip)
-    pub fn present_cells(&mut self, cells: &[u32], w: i32, h: i32, p: i32, x: i32, y: i32) {
-        self.put(cells, w, h, p, x, y);
+    #[allow(clippy::too_many_arguments)]
+    pub fn present_cells(&mut self, cells: &[u32], stride: i32, w: i32, h: i32, p: i32, x: i32, y: i32) {
+        let (w1, stride) = (w as usize, stride as usize);
+        let same = self.cells.len() == w1 * h as usize && self.cells.chunks_exact(w1).enumerate().all(|(y, old)| *old == cells[y * stride..y * stride + w1]);
+        if same && self.place(w * p, h * p, x, y) {
+            return;
+        }
+        let mut now = std::mem::take(&mut self.cells);
+        now.clear();
+        for y in 0..h as usize {
+            now.extend_from_slice(&cells[y * stride..y * stride + w1]);
+        }
+        self.put(&now, w, h, p, x, y);
+        self.cells = now;
     }
 
     fn put(&mut self, pixels: &[u32], w: i32, h: i32, p: i32, x: i32, y: i32) {
@@ -128,7 +144,37 @@ impl Surface {
     }
 }
 
-fn screens() -> Vec<(f64, Rect, f64)> {
+/// One of the screens: all of it, the part without the menu bar and the Dock, and its scale.
+#[allow(dead_code)] // (only games use it, not Blip)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub full: Rect,
+    pub work: Rect,
+    pub scale: f64,
+}
+
+/// Every screen there is. (Screens with different scales don't line up in physical pixels: a game
+/// then takes them as not touching.)
+#[allow(dead_code)] // (only games use it, not Blip)
+pub fn screens() -> Vec<Screen> {
+    let Some(mtm) = MainThreadMarker::new() else { return vec![] };
+    let list = NSScreen::screens(mtm);
+    let main_h = unsafe { list.firstObject() }.map(|s| s.frame().size.height).unwrap_or(900.0);
+    list.iter()
+        .map(|s| {
+            let scale = s.backingScaleFactor();
+            let rect = |f: objc2_foundation::NSRect| Rect {
+                left: f.origin.x * scale,
+                top: (main_h - f.origin.y - f.size.height) * scale,
+                right: (f.origin.x + f.size.width) * scale,
+                bottom: (main_h - f.origin.y) * scale,
+            };
+            Screen { full: rect(s.frame()), work: rect(s.visibleFrame()), scale }
+        })
+        .collect()
+}
+
+fn areas() -> Vec<(f64, Rect, f64)> {
     // (backing scale, visible frame in top-left physical coords, main screen height)
     let Some(mtm) = MainThreadMarker::new() else { return vec![] };
     let list = NSScreen::screens(mtm);
@@ -154,7 +200,7 @@ fn screens() -> Vec<(f64, Rect, f64)> {
 
 pub fn work_area_at(x: f64, y: f64) -> (Rect, f64) {
     let mut best: Option<(f64, Rect, f64)> = None;
-    for (scale, r, _) in screens() {
+    for (scale, r, _) in areas() {
         let d = (if x < r.left { r.left - x } else if x > r.right { x - r.right } else { 0.0 })
             + (if y < r.top { r.top - y } else if y > r.bottom { y - r.bottom } else { 0.0 });
         if best.map_or(true, |b| d < b.0) {
@@ -166,7 +212,7 @@ pub fn work_area_at(x: f64, y: f64) -> (Rect, f64) {
 
 pub fn cursor() -> (f64, f64) {
     let p = unsafe { NSEvent::mouseLocation() };
-    let list = screens();
+    let list = areas();
     let (scale, main_h) = list.first().map(|(s, _, h)| (*s, *h)).unwrap_or((1.0, 900.0));
     (p.x * scale, (main_h - p.y) * scale)
 }

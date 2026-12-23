@@ -1,8 +1,9 @@
 """Put a game's film (BLIP_FILM=dir) together: every window's pictures at their place, over a plain
-backdrop, as a GIF or numbered PNGs. Only what the game itself drew is in it.
+backdrop, as a GIF or numbered PNGs. Only what the game itself drew is in it. `--over`: a picture to
+put behind it, with its corner at the screen's 0,0.
 
     python rust/tools/film.py DIR out.gif [--from 2.0] [--to 6.5] [--fps 30] [--crop x0,y0,x1,y1]
-                              [--scale 0.5] [--back 3a4a63] [--slow 2]
+                              [--scale 0.5] [--back 3a4a63] [--over desk.png] [--slow 2]
     python rust/tools/film.py DIR sheet.png --at 1.2,1.4,1.6     # some moments side by side
 """
 import argparse
@@ -19,6 +20,7 @@ a.add_argument("--fps", type=float, default=30)
 a.add_argument("--crop")
 a.add_argument("--scale", type=float, default=1)
 a.add_argument("--back", default="3a4a63")
+a.add_argument("--over")
 a.add_argument("--slow", type=float, default=1)
 a.add_argument("--at")
 o = a.parse_args()
@@ -27,13 +29,18 @@ shots = []
 for line in open(os.path.join(o.dir, "film.txt")):
     t, n, win, x, y, w, h, p = line.split()
     shots.append((float(t), int(n), win, int(x), int(y), int(w), int(h), int(p)))
-wins = sorted({s[2] for s in shots}, key=lambda w: {"a-sling": 0, "hoop": 1, "pet": 2, "fx": 4}.get(w, 3))
+wins = sorted({s[2] for s in shots}, key=lambda w: 0 if w.startswith("a-") else {"hoop": 1, "pet": 2, "fx": 4}.get(w, 3))
 if o.crop:
     box = tuple(int(v) for v in o.crop.split(","))
 else:
     seen = [s for s in shots if s[5]]
     box = (min(s[3] for s in seen), min(s[4] for s in seen), max(s[3] + s[5] * s[7] for s in seen), max(s[4] + s[6] * s[7] for s in seen))
 back = tuple(int(o.back[i:i + 2], 16) for i in (0, 2, 4))
+
+
+ground = Image.new("RGBA", (box[2] - box[0], box[3] - box[1]), back + (255,))
+if o.over:
+    ground.paste(Image.open(o.over).convert("RGBA"), (-box[0], -box[1]))
 
 
 def picture(s):
@@ -44,7 +51,7 @@ def picture(s):
 
 
 def frame(t):
-    im = Image.new("RGBA", (box[2] - box[0], box[3] - box[1]), back + (255,))
+    im = ground.copy()
     for w in wins:
         now = None
         for s in shots:

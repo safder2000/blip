@@ -73,7 +73,10 @@ screen is in it).
 
 How often each Hoops trick shot happens: `cargo test --release -p blip-app --bin blip-hoops study --
 --ignored --nocapture`. Plasma's levels: the same with `--bin blip-plasma` and `ways` (how each can be
-done), `pictures` (a PNG of each, in `BLIP_SHOT`) or `hundreds` (checks 1200 more).
+done), `pictures` (a PNG of each, in `BLIP_SHOT`), `times` (how long they take to make on 20 kinds of
+screens) or `hundreds` (checks 1200 more). `COURT=N` picks the screens, and `blip-plasma --screens
+"0,0,1920,1080,1,48;1920,0,1920,1080,1,48"` plays as if there were two (x, y, width, height, scale,
+taskbar).
 
 ## Build
 
