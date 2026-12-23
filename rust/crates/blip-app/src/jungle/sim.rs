@@ -426,7 +426,9 @@ impl Sim {
             // (held on in a long jump, the pet tucks in and it comes round faster: short hops stay
             // easy to steer, and there's time for a whole turn in a big one)
             let want = if gas { car.up * tuck(self.air) } else { car.down };
-            self.w += (want - self.w) * car.turn * ease * H;
+            // (let go in the middle of a fast turn, and it's caught quickly)
+            let catch = if !gas && self.w > 3.0 { CATCH } else { 1.0 };
+            self.w += (want - self.w) * car.turn * catch * ease * H;
         } else {
             if touching && was_air {
                 self.hits.thud = self.hits.thud.max(1.0);
@@ -532,6 +534,9 @@ impl Sim {
         through * g
     }
 }
+
+/// how much quicker a fast turn stops than it starts
+pub const CATCH: f64 = 1.8;
 
 /// In a jump with the gas held: so many times as fast it comes round after this long in the air.
 pub fn tuck(air: f64) -> f64 {

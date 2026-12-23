@@ -353,7 +353,7 @@ impl Pen {
                 let bed = (y - r.range(6.0, 9.0)).max(5.0);
                 // the bank's no cliff: who's too slow rolls down it
                 self.slope(bed - self.y, 1.0, Ground::Dirt);
-                self.go(r.range(8.0, 15.0) + 12.0 * d, Ground::Stream, |u| bed + (u / 8.0).sin() * 0.5);
+                self.go(r.range(6.0, 11.0) + 8.0 * d, Ground::Stream, |u| bed + (u / 8.0).sin() * 0.5);
                 self.slope((y + rise - r.range(3.0, 7.0) - self.y).min(HIGH - self.y), 0.62, Ground::Dirt);
                 self.water(lip, self.x(), bed + 5.0);
                 self.flat(8.0, Ground::Dirt);

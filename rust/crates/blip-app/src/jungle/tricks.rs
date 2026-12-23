@@ -101,7 +101,7 @@ mod tests {
     use super::super::cars::CARS;
     use super::super::driver::{back, gas as gas_for, past, stretch, Style};
     use super::super::sim::STEP;
-    use super::super::track::{Leg, LEG};
+    use super::super::track::LEG;
     use super::*;
 
     /// Every one that pays really can be done, and by which vehicle.
@@ -112,16 +112,13 @@ mod tests {
         let all: Vec<(usize, Vec<&str>)> = std::thread::scope(|sc| {
             let hands: Vec<_> = jobs.chunks(4).map(|jobs| sc.spawn(move || jobs.iter().map(|&(c, seed)| {
                 let mut names = vec![];
-                for n in [12u32, 40] {
-                    let mut t = Track::new(seed, (n..n + 3).map(|n| stretch(seed, n)).collect());
-                    if n == 40 {
-                        t.legs[0] = Leg::level(n);
-                    }
+                for (n, style) in [(6u32, Style::Careful), (12, Style::Tricks), (30, Style::Careful), (40, Style::Tricks)] {
+                    let t = Track::new(seed, (n..n + 3).map(|n| stretch(seed, n)).collect());
                     let mut s = Sim::new(c, 0, n as f64 * LEG + 40.0, &t);
                     let (mut tricks, mut gas, mut tips) = (Tricks::default(), false, 0);
                     for i in 0..960 * 60 {
                         if i % 32 == 0 {
-                            gas = gas_for(&s, &t, Style::Tricks);
+                            gas = gas_for(&s, &t, style);
                         }
                         s.step(&t, gas);
                         names.extend(tricks.look(&s, &t, STEP).unwrap_or_default().iter().map(|k| k.name));

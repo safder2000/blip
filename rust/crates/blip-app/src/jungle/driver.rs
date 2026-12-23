@@ -4,7 +4,7 @@
 //! somebody who has played for five minutes.
 
 use super::cars::CARS;
-use super::sim::{tuck, Sim, GRAVITY, STEP};
+use super::sim::{tuck, Sim, CATCH, GRAVITY, STEP};
 use super::track::{Leg, Track, LEG};
 
 /// How somebody drives.
@@ -67,7 +67,10 @@ fn show_off(s: &Sim, t: &Track) -> bool {
     }
     let round = std::f64::consts::TAU;
     let goal = slope(x) + if a > round - 0.6 { round * ((a + 0.6) / round).floor() } else { 0.0 };
-    s.a + s.w * (air - s.air).min(0.3) < goal
+    // let go once that brings it round by the time it's down
+    let (left, stops) = (air - s.air, s.spec().turn * if s.w > 3.0 { CATCH } else { 1.0 });
+    let down = s.spec().down;
+    s.a + down * left + (s.w - down) / stops * (1.0 - (-stops * left).exp()) < goal
 }
 
 #[derive(Clone, Copy, Debug)]
