@@ -10,7 +10,7 @@ use super::track::TOP;
 pub struct Strip {
     /// screen pixels a pixel of the game
     pub f: i32,
-    /// how big it is in those, and how much of its height is more earth at the bottom
+    /// how big it is in those, and how much of its height is more earth at the bottom (or less)
     pub w: i32,
     pub h: i32,
     pub lift: i32,
@@ -18,11 +18,14 @@ pub struct Strip {
     pub at: (i32, i32),
 }
 
+/// So much earth at the bottom can go when that makes everything a size bigger.
+const SPARE: f64 = 6.0;
+
 pub fn strip(s: &Screen) -> Strip {
     let (wide, high) = (s.work.right - s.work.left, s.work.bottom - s.work.top);
     // as big as fits in a third; on a narrow screen smaller, or you'd see nothing coming
-    let f = (high / 3.0 / TOP).floor().min((wide / 330.0).floor()).max(1.0);
-    let h = (TOP as i32).max((high * 0.25 / f).ceil() as i32);
+    let f = (high / 3.0 / (TOP - SPARE)).floor().min((wide / 330.0).floor()).max(1.0);
+    let h = TOP.min((high / 3.0 / f).floor().max(TOP - SPARE)).max((high * 0.25 / f).ceil()) as i32;
     let w = (wide / f).floor() as i32;
     let left = s.work.left as i32 + (wide as i32 - w * f as i32) / 2;
     Strip { f: f as i32, w, h, lift: h - TOP as i32, at: (left, s.work.bottom as i32 - h * f as i32) }
@@ -69,6 +72,8 @@ mod tests {
             "0,0,1080,1920,1,48",
             "0,0,2880,1800,2,140",
             "0,0,1024,768,1,40",
+            "0,0,1280,720,1.5,60",
+            "0,0,1920,1080,1.75,84",
         ] {
             let s = made_up(what)[0];
             let t = strip(&s);
@@ -78,6 +83,7 @@ mod tests {
             assert_eq!(t.at.1 + t.h * t.f, s.work.bottom as i32, "{what}");
             assert!(t.at.0 >= s.work.left as i32 && t.at.0 + t.w * t.f <= s.work.right as i32, "{what}");
             assert!((t.w * t.f) as f64 > s.work.right - s.work.left - t.f as f64, "{what}");
+            assert!(t.f as f64 > tall / 175.0, "{what}: everything's tiny");
             assert!(t.w >= 330 || t.f == 1, "{what}: only {} across", t.w);
         }
     }
