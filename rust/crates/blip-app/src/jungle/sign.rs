@@ -43,6 +43,8 @@ pub struct Sign {
 }
 
 pub const TALL: i32 = 19;
+/// between the sign and the board next to it
+const GAP: i32 = 3;
 const WOOD: [u32; 3] = [0xd9a866, 0xb98247, 0x8a5b30];
 const INK: u32 = 0x3a2112;
 
@@ -72,6 +74,27 @@ const SPRING: [&str; 7] = ["#######", ".##....", "...###.", ".##....", "...###."
 const TYRE: [&str; 7] = [".#####.", "#######", "##...##", "##.#.##", "##...##", "#######", ".#####."];
 const LOUD: [&str; 7] = ["...#..#.", "..##...#", "####.#.#", "####.#.#", "####.#.#", "..##...#", "...#..#."];
 const MUTE: [&str; 7] = ["...#....", "..##....", "####.#.#", "####..#.", "####.#.#", "..##....", "...#...."];
+
+/// Two posts and two boards nailed to them, `wide` from `x0` on.
+fn board(cv: &mut Canvas, x0: i32, wide: i32) {
+    let mut rect = |a: i32, b: i32, c: i32, d: i32, ink: u32| cv.rect(x0 + a, b, x0 + c, d, ink);
+    let posts = if wide > 30 { vec![7, wide - 11] } else { vec![wide / 2 - 2] };
+    for x in posts {
+        rect(x - 1, 2, x + 5, TALL, EDGE);
+        rect(x, 3, x + 4, TALL, WOOD[2]);
+        rect(x, 3, x + 1, TALL, WOOD[1]);
+    }
+    rect(1, 0, wide - 1, 14, EDGE);
+    rect(0, 1, wide, 13, EDGE);
+    rect(1, 1, wide - 1, 13, WOOD[1]);
+    rect(1, 1, wide - 1, 2, mix(WOOD[0], 0xffffff, 0.2));
+    rect(1, 2, wide - 1, 7, WOOD[0]);
+    rect(1, 12, wide - 1, 13, WOOD[2]);
+    for x in (9..wide - 14).step_by(23) {
+        rect(x, 5, x + 7, 6, mix(WOOD[0], WOOD[1], 0.6));
+        rect(x + 9, 10, x + 15, 11, mix(WOOD[1], WOOD[2], 0.4));
+    }
+}
 
 fn icon(slot: Slot) -> &'static [&'static str; 7] {
     match slot {
@@ -103,23 +126,13 @@ impl Sign {
         if says.coins > 0 {
             wide += 8 + text_width(&says.coins.to_string(), 1) + 6;
         }
-        wide += says.parts.iter().map(|p| icon(p.0)[0].len() as i32 + 5).sum::<i32>() + if says.mute.is_some() { 13 } else { 0 } + 11;
-        let mut cv = Canvas::new(wide, TALL);
-        // two posts, two boards
-        for x in [7, wide - 11] {
-            cv.rect(x - 1, 2, x + 5, TALL, EDGE);
-            cv.rect(x, 3, x + 4, TALL, WOOD[2]);
-            cv.rect(x, 3, x + 1, TALL, WOOD[1]);
-        }
-        cv.rect(1, 0, wide - 1, 14, EDGE);
-        cv.rect(0, 1, wide, 13, EDGE);
-        cv.rect(1, 1, wide - 1, 13, WOOD[1]);
-        cv.rect(1, 1, wide - 1, 2, mix(WOOD[0], 0xffffff, 0.2));
-        cv.rect(1, 2, wide - 1, 7, WOOD[0]);
-        cv.rect(1, 12, wide - 1, 13, WOOD[2]);
-        for x in (9..wide - 14).step_by(23) {
-            cv.rect(x, 5, x + 7, 6, mix(WOOD[0], WOOD[1], 0.6));
-            cv.rect(x + 9, 10, x + 15, 11, mix(WOOD[1], WOOD[2], 0.4));
+        wide += if says.mute.is_some() { 13 } else { 0 } + 11;
+        // (what there is to change has a board of its own next to it)
+        let more_wide = if says.parts.is_empty() { 0 } else { 6 + says.parts.iter().map(|p| icon(p.0)[0].len() as i32 + 5).sum::<i32>() };
+        let mut cv = Canvas::new(wide + if more_wide > 0 { GAP + more_wide } else { 0 }, TALL);
+        board(&mut cv, 0, wide);
+        if more_wide > 0 {
+            board(&mut cv, wide + GAP, more_wide);
         }
         let y = 4;
         let mut x = 6;
@@ -149,14 +162,6 @@ impl Sign {
             x += 8 + text_width(&says.coins.to_string(), 1) + 6;
         }
         let ink = |b: Button| if over == Some(b) { 0xffffff } else { mix(INK, WOOD[1], 0.12) };
-        for &(slot, on) in &says.parts {
-            let (rows, b) = (icon(slot), Button::Part(slot));
-            let wide = rows[0].len() as i32;
-            // (switched off: only faintly there)
-            picture(&mut cv, x, y, rows, if on || over == Some(b) { ink(b) } else { mix(INK, WOOD[1], 0.72) });
-            self.buttons.push((b, x - 2, x + wide + 2));
-            x += wide + 5;
-        }
         if let Some(mute) = says.mute {
             picture(&mut cv, x, y, if mute { &MUTE } else { &LOUD }, ink(Button::Sound));
             self.buttons.push((Button::Sound, x - 2, x + 10));
@@ -164,6 +169,15 @@ impl Sign {
         }
         letters(&mut cv, x, y, "x", ink(Button::Close));
         self.buttons.push((Button::Close, x - 3, wide));
+        x = wide + GAP + 6;
+        for &(slot, on) in &says.parts {
+            let (rows, b) = (icon(slot), Button::Part(slot));
+            let w = rows[0].len() as i32;
+            // (switched off: only faintly there)
+            picture(&mut cv, x, y, rows, if on || over == Some(b) { ink(b) } else { mix(INK, WOOD[1], 0.72) });
+            self.buttons.push((b, x - 2, x + w + 2));
+            x += w + 5;
+        }
         self.cv = Some(cv);
     }
 
@@ -174,5 +188,26 @@ impl Sign {
 
     pub fn has(&self, x: i32, y: i32) -> bool {
         self.cv.as_ref().is_some_and(|c| x >= 0 && y >= 0 && x < c.w && y < c.h)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Even with everything on it and the longest words, it fits on the narrowest strip there is.
+    #[test]
+    fn it_always_fits() {
+        let parts = [Slot::Car, Slot::Tyre, Slot::Paint, Slot::Engine, Slot::Springs].map(|s| (s, true)).to_vec();
+        let mut s = Sign::default();
+        let says = Says { metres: 9_999_999, coins: 40, more: Some(60), parts, mute: Some(false), ..Says::default() };
+        s.paint(&says, None, &Scene::new());
+        let wide = s.cv.as_ref().unwrap().w;
+        assert!(wide + 5 <= 330, "{wide}");
+        // every button is where its picture is, one next to the other
+        assert_eq!(s.buttons.len(), 7);
+        assert!(s.buttons.windows(2).all(|b| b[0].2 <= b[1].1) && s.buttons.iter().all(|b| b.1 >= 0 && b.2 <= wide));
+        let at = |slot: Slot| s.buttons.iter().find(|b| b.0 == Button::Part(slot)).map(|b| (b.1 + b.2) / 2).unwrap();
+        assert_eq!(s.button(at(Slot::Paint), 6), Some(Button::Part(Slot::Paint)));
     }
 }

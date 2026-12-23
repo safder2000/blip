@@ -147,6 +147,8 @@ struct Game {
     cv: Canvas,
     scene: Scene,
     kept: Kept,
+    /// when the board next to the sign was last wanted
+    board: f64,
     track: Track,
     /// the next stretch, being made
     coming: Option<JoinHandle<track::Leg>>,
@@ -269,6 +271,7 @@ impl Game {
             cv: Canvas::new(1, 1),
             scene: Scene::new(),
             kept,
+            board: 0.0,
             track,
             coming: None,
             picked: HashSet::new(),
@@ -416,8 +419,17 @@ impl Game {
         ((mx - x).abs() < 23.0 && (my - y).abs() < 15.0).then_some(Slot::Car)
     }
 
-    /// What the sign has a picture of: whatever there is to change.
-    fn parts(&self) -> Vec<(Slot, bool)> {
+    /// What there is to change, for the board next to the sign: it's there while the vehicle stands
+    /// and while the mouse is near, and not in the way while driving.
+    fn parts(&mut self, now: f64) -> Vec<(Slot, bool)> {
+        let ((mx, my), at) = (self.mouse(), self.sign_at());
+        let wide = self.sign.cv.as_ref().map_or(0, |c| c.w).max(210) as f64;
+        let near = mx > at.0 as f64 - 20.0 && mx < at.0 as f64 + wide + 20.0 && my > at.1 as f64 - 16.0 && my < self.strip.h as f64 + 40.0;
+        if near || self.sim.speed() < 30.0 {
+            self.board = now;
+        } else if now - self.board > 1.0 {
+            return vec![];
+        }
         let k = &self.kept;
         [(Slot::Car, true), (Slot::Tyre, true), (Slot::Paint, true), (Slot::Engine, k.on.engine), (Slot::Springs, k.on.springs)].into_iter().filter(|p| k.choice(p.0)).collect()
     }
@@ -922,7 +934,7 @@ impl Game {
             coins: self.shown,
             more: self.purse.more_in(blip_core::now()).map(|m| m as u64),
             bump: self.show.as_ref().is_some_and(|s| s.bump(now)),
-            parts: self.parts(),
+            parts: self.parts(now),
             // (nothing to switch when Blip itself is silent)
             mute: (!self.sound.blip_silent()).then_some(self.kept.mute),
         };

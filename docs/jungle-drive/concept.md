@@ -56,9 +56,10 @@ the shop, with coins, once you have the game:
 | Paint: Zebra, Ladybird, Tiger, Macaw | 30, 40, 60, 100 | on every vehicle |
 
 - Everything together is 1095 coins, less than a diamond pickaxe. The usual income is 50 to 160 a day.
-- Whatever's new is on the next time you drive. The sign has a small picture for everything there is to
-  change (a car, a wheel, a brush, an engine, a spring), and a tap on the standing vehicle or on a wheel
-  does the same.
+- Whatever's new is on the next time you drive. A board next to the sign has a small picture for
+  everything there is to change (a car, a wheel, a brush, an engine, a spring). It's there while the
+  vehicle stands and while the mouse is near, not while driving. A tap on the standing vehicle or on a
+  wheel does the same.
 - The list is `blip_core::parts`: id, name, price, what it changes. Ids never change. What a part does is
   in `jungle/cars.rs`, what it looks like in `jungle/garage.rs`. `garage::pictures()` paints every part
   by itself at a small size, and the shop shows those.
