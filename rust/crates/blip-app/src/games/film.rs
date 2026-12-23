@@ -46,6 +46,12 @@ pub fn shot(win: &'static str, cv: Option<&Canvas>, x: i32, y: i32, p: i32) {
     let _ = f.out.send((line, cv.map(|cv| (f.n, cv.px.to_vec()))));
 }
 
+/// Seconds since the first picture (-1: there's no film).
+#[allow(dead_code)]
+pub fn clock() -> f64 {
+    FILM.lock().unwrap().as_ref().map_or(-1.0, |f| f.t0.elapsed().as_secs_f64())
+}
+
 /// Anybody filming?
 #[allow(dead_code)]
 pub fn on() -> bool {

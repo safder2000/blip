@@ -32,11 +32,7 @@ fn tune(name: &str) -> Vec<(f32, f32)> {
     }
 }
 
-/// 0..100 -> 0..0.4, on a curve that sounds even to the ear.
-pub fn amplitude(volume: f64) -> f32 {
-    let v = (volume.clamp(0.0, 100.0) / 100.0) as f32;
-    0.4 * v * v
-}
+pub use blip_core::volume::amplitude;
 
 pub fn samples(name: &str, amp: f32) -> Vec<f32> {
     let mut out = Vec::new();

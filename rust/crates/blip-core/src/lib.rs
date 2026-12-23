@@ -13,6 +13,7 @@ pub mod notes;
 pub mod pet;
 pub mod store;
 pub mod timers;
+pub mod volume;
 
 /// Seconds since the Unix epoch, like Python's time.time().
 pub fn now() -> f64 {

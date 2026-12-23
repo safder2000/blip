@@ -89,6 +89,24 @@ pub fn coins_in(line: &Value) -> u64 {
     line.get("coin").is_some() as u64
 }
 
+// ------------------------------------------------ how loud a game may be
+/// The volume a game gets (0: silent): Blip's own, while its sound is on and nothing wants quiet
+/// (`quiet`: Do-not-disturb, something ringing, a call). It starts with `--sound N`, and hears
+/// [`sound_line`] on its stdin when that changes. Older games know neither, and make no sound.
+pub fn volume(on: bool, volume: f64, quiet: bool) -> u32 {
+    if on && !quiet { volume.clamp(0.0, 100.0).round() as u32 } else { 0 }
+}
+
+/// What Blip tells a running game.
+pub fn sound_line(volume: u32) -> String {
+    format!("{{\"sound\":{volume}}}")
+}
+
+/// The volume in a line from Blip (None: it's about something else).
+pub fn sound_in(line: &str) -> Option<f64> {
+    serde_json::from_str::<Value>(line).ok()?.get("sound")?.as_f64()
+}
+
 // ------------------------------------------------ the hourly limit
 /// The hour a moment belongs to, for the hourly limit.
 pub fn hour(now: f64) -> u64 {
@@ -193,6 +211,18 @@ mod tests {
         // an old game: always one line a basket
         assert_eq!(new_blip("{\"coin\":1}\n{\"coin\":1}"), 2);
         assert_eq!(new_blip("{\"score\":3,\"shots\":4}"), 0);
+    }
+
+    #[test]
+    fn a_game_is_as_loud_as_blip_and_silent_when_blip_should_be() {
+        assert_eq!(volume(true, 65.0, false), 65);
+        assert_eq!(volume(false, 65.0, false), 0, "Blip's sound is off");
+        assert_eq!(volume(true, 65.0, true), 0, "a call, or Do-not-disturb");
+        assert_eq!((volume(true, 0.0, false), volume(true, 400.0, false), volume(true, f64::NAN, false)), (0, 100, 0));
+        for v in [0, 1, 65, 100] {
+            assert_eq!(sound_in(&sound_line(v)), Some(v as f64));
+        }
+        assert_eq!((sound_in("{\"coin\":1}"), sound_in("{\"sound\":\"x\"}"), sound_in("")), (None, None, None));
     }
 
     #[test]

@@ -1,14 +1,15 @@
-//! What Blip's games share: reading their command line, talking to Blip, the pet that plays, and
-//! (in `fx`) how a good shot is celebrated. Each game is its own small program (`hoops/`,
+//! What Blip's games share: reading their command line, talking to Blip, the pet that plays, how a
+//! good shot is celebrated (`fx`) and small retro sounds (`sound`). Each game is its own small program (`hoops/`,
 //! `plasma/`), started by Blip, that includes this with `#[path = "../games/mod.rs"]`.
 //!
 //! Every game takes `--species --palette --stage --wear --size` (the pet), `--at X,Y` (its feet),
 //! `--best N`, `--coins-left N` (what Blip still pays this hour) and `--coins-hour N` (the limit
-//! once the hour is over), and ends with a line of JSON saying its score and where the pet is.
+//! once the hour is over), `--sound N` (how loud it may be, 0: silent), and ends with a line of JSON saying its score and where the pet is.
 //! Coins: see `blip_core::games`.
 
 pub mod film;
 pub mod fx;
+pub mod sound;
 
 use std::collections::HashMap;
 use std::io::Write;
