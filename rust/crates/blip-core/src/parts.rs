@@ -4,11 +4,12 @@
 //!
 //! Blip starts the game with `--have` and the ids of what's owned; what's chosen of it, the game
 //! remembers itself. What a part really does and looks like is the game's business: for Jungle
-//! drive that's `jungle/cars.rs` (numbers) and `jungle/garage.rs` (pictures, for the shop too).
+//! drive that's `jungle/cars.rs` (numbers) and `jungle/garage.rs` (pictures, for the shop too), for
+//! Plasma `plasma/looks.rs`. Plasma's are only looks: they never change how it plays or pays.
 //!
 //! An id that has been released never changes and never goes: people own it. New parts go at the end.
 
-/// What it's for. A game has one of each on at a time, the last two just on or off.
+/// What it's for. A game has one of each on at a time; an engine and springs are just on or off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Slot {
     Car,
@@ -16,6 +17,10 @@ pub enum Slot {
     Paint,
     Engine,
     Springs,
+    /// Plasma: the colour of the bolt, its trail and its sparks
+    Glow,
+    Portal,
+    Sling,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -36,7 +41,11 @@ const fn jungle(id: &'static str, name: &'static str, slot: Slot, n: u8, price: 
     Part { id, game: "jungle", name, slot, n, price, about }
 }
 
-pub const PARTS: [Part; 14] = [
+const fn plasma(id: &'static str, name: &'static str, slot: Slot, n: u8, price: u64, about: &'static str) -> Part {
+    Part { id, game: "plasma", name, slot, n, price, about }
+}
+
+pub const PARTS: [Part; 24] = [
     jungle("jungle-green", "Leaf green", Slot::Paint, 1, 10, "Fits right in."),
     jungle("jungle-blue", "Sky blue", Slot::Paint, 2, 10, "Like the river on a good day."),
     jungle("jungle-zebra", "Zebra", Slot::Paint, 3, 30, "Stripes for every vehicle."),
@@ -51,6 +60,16 @@ pub const PARTS: [Part; 14] = [
     jungle("jungle-truck", "Monster truck", Slot::Car, 2, 300, "Slow, steady, climbs anything."),
     jungle("jungle-springs", "Long springs", Slot::Springs, 1, 50, "Bounces less, tips over less."),
     jungle("jungle-engine", "Big engine", Slot::Engine, 1, 120, "Pulls harder, goes faster."),
+    plasma("plasma-lime", "Lime", Slot::Glow, 1, 10, "Green as a glow-worm."),
+    plasma("plasma-rose", "Rose", Slot::Glow, 2, 10, "Soft pink, just as fast."),
+    plasma("plasma-ember", "Ember", Slot::Glow, 3, 25, "Straight from the fire."),
+    plasma("plasma-gold", "Gold", Slot::Glow, 4, 40, "Sparks like a sparkler."),
+    plasma("plasma-aurora", "Aurora", Slot::Glow, 5, 90, "Every colour of the northern lights."),
+    plasma("plasma-donut", "Doughnut", Slot::Portal, 1, 45, "Pink icing, and straight through the middle."),
+    plasma("plasma-stone", "Stone ring", Slot::Portal, 2, 70, "Very old. The signs light up."),
+    plasma("plasma-hole", "Black hole", Slot::Portal, 3, 150, "Nothing gets out. It's fine."),
+    plasma("plasma-wood", "Wooden fork", Slot::Sling, 1, 30, "A stick and a rubber band."),
+    plasma("plasma-crystal", "Crystal", Slot::Sling, 2, 100, "Grown, not built."),
 ];
 
 pub fn part(id: &str) -> Option<&'static Part> {

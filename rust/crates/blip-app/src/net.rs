@@ -36,6 +36,8 @@ pub struct Peer {
     /// what their pet wears and owns (wearables), its pickaxe tier and how many different finds
     pub wear: Vec<String>,
     pub owned: Vec<String>,
+    /// how many wearables their Blip knows (`coins::knows`)
+    pub knows: usize,
     pub pick: u8,
     pub finds: u32,
     /// its best in each game it has played, in the games' order
@@ -603,13 +605,9 @@ fn handle(sh: &Shared, d: Map<String, Value>, ip: Option<String>, via: &str, key
             p.palette = s(body.get("palette"));
             p.species = s(body.get("species"));
             p.ver = s(body.get("ver"));
-            let ids = |v: Option<&Value>| -> Vec<String> {
-                v.and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_str).filter(|x| blip_core::coins::item(x).is_some()).take(16).map(str::to_string).collect())
-                    .unwrap_or_default()
-            };
-            p.wear = ids(body.get("wear"));
-            p.owned = ids(body.get("owned"));
+            p.wear = blip_core::coins::from_buddy(body.get("wear"));
+            p.owned = blip_core::coins::from_buddy(body.get("owned"));
+            p.knows = body.get("wearables").and_then(Value::as_u64).map_or(blip_core::coins::KNOWN_BEFORE, |n| n.min(999) as usize);
             p.pick = body.get("pick").and_then(Value::as_u64).unwrap_or(0).min(4) as u8;
             p.finds = body.get("finds").and_then(Value::as_u64).unwrap_or(0).min(99) as u32;
             let best = |g: &'static blip_core::games::Game| body.get(g.id).and_then(Value::as_u64).filter(|n| *n > 0).map(|n| (g, n.min(9999) as u32));

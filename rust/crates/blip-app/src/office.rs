@@ -32,10 +32,10 @@ pub struct Office {
     restart_at: Option<f64>,
     profile_sig: String,
     next_profile: f64,
-    /// swaps offered to others: id -> (peer, give, get, sent at)
-    trades_out: HashMap<String, (String, String, String, f64)>,
-    /// swaps offered to us: id -> (peer, they give, they want)
+    /// swaps offered to us: id -> (peer, they give, they want). (Ours are in the save, `Pet::offer`.)
     trades_in: HashMap<String, (String, String, String)>,
+    /// ones we said yes to, on their way: done as soon as that has reached them
+    trades_yes: HashMap<String, (String, String, String)>,
     pub chat: crate::chat::Chat,
 }
 
@@ -55,8 +55,8 @@ impl Office {
             calls_in: HashMap::new(),
             restart_at: None,
             profile_sig: String::new(),
-            trades_out: HashMap::new(),
             trades_in: HashMap::new(),
+            trades_yes: HashMap::new(),
             next_profile: 0.0,
             chat: crate::chat::Chat::new(dir),
         }
@@ -83,6 +83,7 @@ fn profile(app: &App) -> Map<String, Value> {
     if app.coins_on() && app.cfg.v.get("share_things").and_then(Value::as_bool).unwrap_or(true) {
         m.insert("wear".into(), json!(app.pet.wearing()));
         m.insert("owned".into(), json!(app.pet.owned_shown()));
+        m.insert("wearables".into(), json!(blip_core::coins::known()));
         m.insert("pick".into(), json!(app.pet.pick()));
         m.insert("finds".into(), json!(app.pet.finds().len()));
         for g in blip_core::games::GAMES.iter().filter(|g| app.pet.best(g.id) > 0) {
@@ -98,6 +99,7 @@ pub fn start(app: &mut App) {
         n.stop();
     }
     app.office.error = None;
+    app.office.trades_yes.clear();
     if !app.cfg.bool("network") {
         return;
     }
@@ -126,7 +128,6 @@ pub fn tick(app: &mut App, el: &ActiveEventLoop) {
     }
     if now >= app.office.next_profile {
         app.office.next_profile = now + 1.0;
-        expire_trades(app);
         let p = profile(app);
         let sig = Value::Object(p.clone()).to_string();
         if sig != app.office.profile_sig {
@@ -448,6 +449,8 @@ fn sent(app: &mut App, el: &ActiveEventLoop, tag: &str, ok: bool) {
                 card(app, el, "", "Can't reach", &format!("Couldn't reach {name}'s Blip. They may be offline."), vec![("OK", String::new())], Some(20.0), "", "phone", "call");
             }
         }
+    } else if let Some(tid) = tag.strip_prefix("trade:") {
+        trade_reached(app, tid, ok);
     } else if let Some(name) = tag.strip_prefix("msg:") {
         app.board(&if ok { "Sent!".to_string() } else { format!("Can't reach {name}") }, 3.0);
     }
@@ -591,37 +594,55 @@ fn item_name(id: &str) -> &'static str {
 
 /// Offer one of our wearables for one of theirs. Nothing is given away: they have to agree.
 fn offer_trade(app: &mut App, pid: &str, give: &str, get: &str) {
-    use blip_core::coins::tradeable;
-    if !tradeable(give) || !tradeable(get) || !app.pet.owns(give) || app.pet.owns(get) {
+    let Some(knows) = app.office.net.as_ref().and_then(|n| n.peer(pid)).map(|p| p.knows) else { return };
+    let now = blip_core::now();
+    if app.pet.promised(give, now) || app.pet.promised(get, now) || on_its_way(app, give) || on_its_way(app, get) {
+        app.board("Already in another swap", 3.0);
+        return;
+    }
+    let tid = format!("{:x}", (now * 1000.0) as u64 ^ (app.pet.rng.f() * 1e9) as u64);
+    if !app.pet.offer(&tid, pid, knows, give, get, now) {
         app.board("Can't swap that", 3.0);
         return;
     }
-    if app.office.trades_out.values().any(|t| t.1 == give) {
-        app.board("Already offered that one", 3.0);
-        return;
-    }
-    let tid = format!("{:x}", (blip_core::now() * 1000.0) as u64 ^ (app.pet.rng.f() * 1e9) as u64);
     send(app, pid, "trade", json!({"trade_id": tid, "give": give, "want": get}));
-    app.office.trades_out.insert(tid, (pid.to_string(), give.to_string(), get.to_string(), blip_core::now()));
     let name = name_of(app, pid);
     app.board(&format!("Swap offer sent to {name}"), 3.0);
+}
+
+/// Is this thing in a swap we've just said yes to?
+pub fn on_its_way(app: &App, id: &str) -> bool {
+    app.office.trades_yes.values().any(|t| t.1 == id || t.2 == id)
 }
 
 fn answer_trade(app: &mut App, tid: &str, yes: bool) {
     let Some((src, give, want)) = app.office.trades_in.remove(tid) else { return };
     // they give `give`, we give `want`
-    if yes && app.pet.swap_item(&want, &give) {
-        send(app, &src, "trade_ok", json!({"trade_id": tid}));
-        app.board(&format!("Swapped! New: {}", item_name(&give)), 4.0);
-        app.windows_dirty = true;
-        crate::office::profile_changed(app);
+    if yes && app.pet.can_take(&give, &want, blip_core::now()) && !on_its_way(app, &give) && !on_its_way(app, &want) {
+        // theirs changes when this reaches them, so ours only once it has (`trade_reached`)
+        if let Some(n) = &app.office.net {
+            n.send(&src, "trade_ok", json!({"trade_id": tid}), Some(format!("trade:{tid}")));
+            app.office.trades_yes.insert(tid.to_string(), (src, give, want));
+        }
     } else {
         send(app, &src, "trade_no", json!({"trade_id": tid}));
     }
 }
 
+/// Our yes to a swap got there (or didn't: then nothing has changed on either side).
+fn trade_reached(app: &mut App, tid: &str, ok: bool) {
+    let Some((src, give, want)) = app.office.trades_yes.remove(tid) else { return };
+    if ok && app.pet.swap_item(&want, &give) {
+        app.board(&format!("Swapped! New: {}", item_name(&give)), 4.0);
+        app.windows_dirty = true;
+        profile_changed(app);
+    } else {
+        let name = name_of(app, &src);
+        app.board(&format!("Couldn't reach {name}. Nothing's swapped."), 4.0);
+    }
+}
+
 fn trade_message(app: &mut App, el: &ActiveEventLoop, kind: &str, src: &str, name: &str, body: &Map<String, Value>) {
-    use blip_core::coins::tradeable;
     let tid: String = body.get("trade_id").and_then(Value::as_str).unwrap_or("").chars().take(40).collect();
     if tid.is_empty() {
         return;
@@ -630,7 +651,7 @@ fn trade_message(app: &mut App, el: &ActiveEventLoop, kind: &str, src: &str, nam
         "trade" => {
             let give = body.get("give").and_then(Value::as_str).unwrap_or("").to_string();
             let want = body.get("want").and_then(Value::as_str).unwrap_or("").to_string();
-            let ok = app.coins_on() && tradeable(&give) && tradeable(&want) && app.pet.owns(&want) && !app.pet.owns(&give) && app.office.trades_in.len() < 5;
+            let ok = app.coins_on() && app.pet.can_take(&give, &want, blip_core::now()) && app.office.trades_in.len() < 5;
             if !ok {
                 send(app, src, "trade_no", json!({"trade_id": tid}));
                 return;
@@ -639,29 +660,16 @@ fn trade_message(app: &mut App, el: &ActiveEventLoop, kind: &str, src: &str, nam
             app.office.trades_in.insert(tid.clone(), (src.to_string(), give, want));
             card(app, el, &format!("trade:{tid}"), "Swap?", &text, vec![("Swap", format!("trade:accept:{tid}")), ("No thanks", format!("trade:decline:{tid}"))], Some(300.0), &format!("trade:decline:{tid}"), "gift", "msg");
         }
-        "trade_ok" => {
-            if let Some((pid, give, get, _)) = app.office.trades_out.remove(&tid) {
-                if pid == src && app.pet.swap_item(&give, &get) {
-                    app.board(&format!("Swapped with {name}! New: {}", item_name(&get)), 4.0);
-                    app.windows_dirty = true;
-                    profile_changed(app);
-                }
+        yes => match app.pet.offer_answered(&tid, src, yes == "trade_ok") {
+            Some(Ok((_, get))) => {
+                app.board(&format!("Swapped with {name}! New: {}", item_name(&get)), 4.0);
+                app.windows_dirty = true;
+                profile_changed(app);
             }
-        }
-        _ => {
-            if let Some((pid, _, get, _)) = app.office.trades_out.remove(&tid) {
-                if pid == src {
-                    app.board(&format!("{name} kept their {}", item_name(&get)), 3.0);
-                }
-            }
-        }
+            Some(Err(kept)) => app.board(&format!("{name} kept their {}", item_name(&kept)), 3.0),
+            None => {}
+        },
     }
-}
-
-/// Offers nobody answered lapse after a few minutes.
-pub fn expire_trades(app: &mut App) {
-    let now = blip_core::now();
-    app.office.trades_out.retain(|_, t| now - t.3 < 330.0);
 }
 
 /// Re-announce soon (what the pet wears changed).

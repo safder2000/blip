@@ -24,7 +24,9 @@ pub struct Item {
     pub about: &'static str,
 }
 
-pub const ITEMS: [Item; 16] = [
+/// An id that has been released never changes and never goes: people own it. New items go at the end
+/// (`knows` counts on that).
+pub const ITEMS: [Item; 22] = [
     Item { id: "pick1", name: "Wooden pickaxe", kind: Kind::Pick(1), price: 15, about: "Digs up 2 coins now and then." },
     Item { id: "pick2", name: "Stone pickaxe", kind: Kind::Pick(2), price: 150, about: "Digs up 3 coins a time." },
     Item { id: "pick3", name: "Gold pickaxe", kind: Kind::Pick(3), price: 450, about: "Digs up 5 coins a time." },
@@ -41,6 +43,12 @@ pub const ITEMS: [Item; 16] = [
     Item { id: "plasma", name: "Plasma", kind: Kind::Game, price: 10, about: "Charge up. Fire your pet into the portal." },
     Item { id: "jungle", name: "Jungle drive", kind: Kind::Game, price: 15, about: "A jeep, a jungle, and no end to it." },
     Item { id: "basket", name: "Basket", kind: Kind::Thing, price: 50, about: "A cosy basket to put your pet away in." },
+    Item { id: "beanie", name: "Woolly hat", kind: Kind::Head, price: 35, about: "Knitted, with a bobble." },
+    Item { id: "hearts", name: "Heart glasses", kind: Kind::Face, price: 45, about: "Sees the best in everyone." },
+    Item { id: "phones", name: "Headphones", kind: Kind::Head, price: 90, about: "Hums along to something." },
+    Item { id: "monocle", name: "Monocle", kind: Kind::Face, price: 140, about: "Very distinguished." },
+    Item { id: "wizard", name: "Wizard hat", kind: Kind::Head, price: 260, about: "Stars and all." },
+    Item { id: "propeller", name: "Propeller cap", kind: Kind::Head, price: 600, about: "It really spins." },
 ];
 
 /// Coins the games can give in an hour at most, all of them together (what a shot pays: games.rs).
@@ -81,4 +89,29 @@ pub fn find_name(id: &str) -> &'static str {
 /// Can this item be swapped with a buddy? Only wearables: pickaxes, pills and finds show effort.
 pub fn tradeable(id: &str) -> bool {
     matches!(item(id).map(|i| i.kind), Some(Kind::Head | Kind::Face))
+}
+
+/// How many wearables a Blip from before it said so knows: the first six.
+pub const KNOWN_BEFORE: usize = 6;
+
+/// How many wearables this Blip knows. It tells its buddies.
+pub fn known() -> usize {
+    ITEMS.iter().filter(|i| tradeable(i.id)).count()
+}
+
+/// Does a Blip that knows `n` wearables know this one? Offering it something it doesn't know would
+/// only be turned down.
+pub fn knows(n: usize, id: &str) -> bool {
+    ITEMS.iter().filter(|i| tradeable(i.id)).take(n).any(|i| i.id == id)
+}
+
+/// A buddy's list of things as it came over the network: only what this Blip knows, each once.
+pub fn from_buddy(ids: Option<&serde_json::Value>) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for id in ids.and_then(serde_json::Value::as_array).into_iter().flatten().take(200).filter_map(serde_json::Value::as_str) {
+        if item(id).is_some() && !out.iter().any(|o| o == id) {
+            out.push(id.to_string());
+        }
+    }
+    out
 }

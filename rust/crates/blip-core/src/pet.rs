@@ -900,6 +900,9 @@ impl Pet {
 }
 
 // ------------------------------------------------ coins, the shop, finds (docs/coins.md)
+/// An offer to swap can be taken for this long, in seconds. (The question on the other side goes away after 300.)
+const OFFER_FOR: f64 = 330.0;
+
 impl Pet {
     /// Something in the wallet / wardrobe.
     fn bag(&self, k: &str) -> Option<&Value> {
@@ -913,7 +916,8 @@ impl Pet {
         }
     }
     fn bag_u64(&self, k: &str) -> u64 {
-        self.bag(k).and_then(Value::as_u64).unwrap_or(0)
+        // (a whole number, even if something else wrote it as 12.0)
+        self.bag(k).and_then(|v| v.as_u64().or_else(|| v.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64))).unwrap_or(0)
     }
     pub fn coins(&self) -> u64 {
         self.bag_u64("coins")
@@ -934,10 +938,13 @@ impl Pet {
     pub fn owns(&self, id: &str) -> bool {
         self.bag("owned").and_then(Value::as_array).map_or(false, |a| a.iter().any(|o| o == id))
     }
-    /// What buddies get to see of that: not the parts for games, they can't be swapped. (A Blip
-    /// reads only so many ids of a buddy's list: with these in it, hats could drop off its end.)
+    /// What buddies get to see of that: not the parts for games, they can't be swapped, and what can
+    /// be swapped first. (Up to v0.14 a Blip reads only 16 ids of a buddy's list: like this, hats
+    /// can't drop off its end.)
     pub fn owned_shown(&self) -> Vec<String> {
-        self.owned().into_iter().filter(|i| parts::part(i).is_none()).collect()
+        let mut v: Vec<String> = self.owned().into_iter().filter(|i| parts::part(i).is_none()).collect();
+        v.sort_by_key(|i| !coins::tradeable(i));
+        v
     }
     /// The parts it has for a game (ids), as the game is told with `--have`.
     pub fn parts(&self, game: &str) -> Vec<&'static str> {
@@ -996,6 +1003,9 @@ impl Pet {
             Kind::Head | Kind::Face => {
                 if self.owns(id) {
                     return Err("Already yours".into());
+                }
+                if self.promised(id, crate::now()) {
+                    return Err("You've asked a buddy to swap for it".into());
                 }
                 let mut o = self.owned();
                 o.push(id.into());
@@ -1084,6 +1094,53 @@ impl Pet {
         self.wear(get);
         self.save();
         true
+    }
+
+    // Swaps. Both sides change their own list when they hear the other agreed, so until then nothing
+    // else may happen to the two things. What's been offered is in the save: an answer still counts
+    // after a restart. (An older Blip leaves that alone, and plays by the same messages.)
+
+    /// Our offers that haven't been answered: (id, buddy, what we give, what we get, when).
+    fn offers(&self) -> Vec<(String, String, String, String, f64)> {
+        let text = |v: &Value, k: usize| v.get(k).and_then(Value::as_str).map(str::to_string);
+        let one = |v: &Value| Some((text(v, 0)?, text(v, 1)?, text(v, 2)?, text(v, 3)?, v.get(4)?.as_f64()?));
+        self.bag("offers").and_then(Value::as_array).map(|a| a.iter().filter_map(one).collect()).unwrap_or_default()
+    }
+    fn set_offers(&mut self, v: Vec<(String, String, String, String, f64)>) {
+        self.set_bag("offers", json!(v));
+        self.save();
+    }
+    /// Is this thing part of an offer that may still be taken?
+    pub fn promised(&self, id: &str, now: f64) -> bool {
+        self.offers().iter().any(|o| (o.2 == id || o.3 == id) && (0.0..OFFER_FOR).contains(&(now - o.4)))
+    }
+    /// Offer a buddy whose Blip knows `knows` wearables one of ours for one of theirs. False: can't.
+    pub fn offer(&mut self, id: &str, buddy: &str, knows: usize, give: &str, get: &str, now: f64) -> bool {
+        let known = coins::knows(knows, give) && coins::knows(knows, get);
+        if !known || !self.owns(give) || self.owns(get) || self.promised(give, now) || self.promised(get, now) {
+            return false;
+        }
+        // (one nobody ever answered is forgotten after a day)
+        let mut v: Vec<_> = self.offers().into_iter().filter(|o| (0.0..86400.0).contains(&(now - o.4))).collect();
+        v.push((id.into(), buddy.into(), give.into(), get.into(), now));
+        self.set_offers(v);
+        true
+    }
+    /// The buddy's answer to an offer. What was swapped (given, got), or what they kept; None if
+    /// there's no such offer (any more).
+    pub fn offer_answered(&mut self, id: &str, buddy: &str, yes: bool) -> Option<Result<(String, String), String>> {
+        let mut v = self.offers();
+        let i = v.iter().position(|o| o.0 == id && o.1 == buddy)?;
+        let (_, _, give, get, _) = v.remove(i);
+        self.set_offers(v);
+        if !yes {
+            return Some(Err(get));
+        }
+        self.swap_item(&give, &get).then_some(Ok((give, get)))
+    }
+    /// Could we take a buddy's offer: their `give` for our `want`?
+    pub fn can_take(&self, give: &str, want: &str, now: f64) -> bool {
+        coins::tradeable(give) && coins::tradeable(want) && self.owns(want) && !self.owns(give) && !self.promised(give, now) && !self.promised(want, now)
     }
 
     /// Use a pill. Err = why not.

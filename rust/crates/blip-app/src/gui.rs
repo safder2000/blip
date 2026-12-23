@@ -240,6 +240,12 @@ impl GuiWin {
             }
             "down" | "up" => input.events.push(egui::Event::PointerButton { pos: self.last_pos, button: egui::PointerButton::Primary, pressed: k == "down", modifiers: m }),
             "type" => input.events.push(egui::Event::Text(a.to_string())),
+            "size" => {
+                let mut it = a.split(',').filter_map(|v| v.trim().parse::<f64>().ok());
+                if let (Some(w), Some(h)) = (it.next(), it.next()) {
+                    let _ = self.window.request_inner_size(LogicalSize::new(w, h));
+                }
+            }
             "scroll" => {
                 let dy: f32 = a.parse().unwrap_or(-300.0);
                 input.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: m });

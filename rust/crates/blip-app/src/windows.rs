@@ -1503,7 +1503,7 @@ fn buddies_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &m
                         }
                         let can_swap = app.coins_on()
                             && p.owned.iter().any(|i| blip_core::coins::tradeable(i) && !app.pet.owns(i))
-                            && app.pet.owned().iter().any(|i| blip_core::coins::tradeable(i) && !p.owned.contains(i));
+                            && app.pet.owned().iter().any(|i| blip_core::coins::knows(p.knows, i) && !p.owned.contains(i));
                         if can_swap && gui::button(ui, t, "Swap", Some("gift"), Kind::Soft, true, true).clicked() {
                             app.want_window.push(format!("trade:{}", p.id));
                         }
@@ -2015,13 +2015,14 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, err: &mut String) {
 
 // ---------------------------------------------------------------- swapping with a buddy
 fn trade_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &mut TradePage) -> bool {
-    use blip_core::coins::{item, tradeable};
+    use blip_core::coins::{item, knows, tradeable};
     let Some(peer) = office::peers(app).into_iter().find(|p| p.id == s.pid) else {
         gui::empty_state(ui, t, "They went offline", "Try again when they're back.");
         return false;
     };
     header(ui, t, "gift", &format!("Swap with {}", peer.name), "One of yours for one of theirs. They get to say yes or no.");
-    let mine: Vec<String> = app.pet.owned().into_iter().filter(|i| tradeable(i) && !peer.owned.contains(i)).collect();
+    // (what their Blip doesn't know yet, it can't take)
+    let mine: Vec<String> = app.pet.owned().into_iter().filter(|i| knows(peer.knows, i) && !peer.owned.contains(i)).collect();
     let theirs: Vec<String> = peer.owned.iter().filter(|i| tradeable(i) && !app.pet.owns(i)).cloned().collect();
     let name = |id: &String| item(id).map(|i| i.name).unwrap_or("?");
     gui::section(ui, t, "You give");
