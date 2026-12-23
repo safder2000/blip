@@ -20,6 +20,8 @@ mod office;
 mod opus;
 mod overlay;
 mod platform;
+mod shelf;
+mod shop;
 mod shot;
 mod soft;
 mod sound;
@@ -30,11 +32,13 @@ mod updater;
 mod vehicles {
     pub mod cars;
     pub mod garage;
+    pub mod kept;
 }
 /// What Plasma can look like, for the shop just as well.
 #[path = "plasma"]
 #[allow(dead_code)]
 mod plasma_things {
+    pub mod kept;
     pub mod looks;
 }
 mod voice;

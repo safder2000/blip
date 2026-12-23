@@ -225,7 +225,7 @@ fn hole(dx: f64, dy: f64, d: f64, a: f64, r: f64, u: f64, p: &Place) -> Ink {
     if front && e > dark + 0.5 && e < reach {
         let k = (e - dark) / (reach - dark);
         let edge = (1.0 - k) * 3.0;
-        return Some((if edge < 0.45 { EDGE } else { disc(k) }, if edge < 0.45 { 0.6 } else { 1.0 }));
+        return Some((if edge < 0.45 { EDGE } else { disc(k) }, if edge < 0.45 && d > r { 0.6 } else { 1.0 }));
     }
     if d < dark {
         // (a star or two falling in)
@@ -377,7 +377,11 @@ pub fn pictures() -> Vec<(&'static str, Canvas)> {
         .map(|p| {
             let n = p.n as usize;
             let cv = match p.slot {
-                Slot::Portal => portal_picture(n, 0.6),
+                Slot::Portal => {
+                    let mut cv = Canvas::new(42, 42);
+                    portal(&mut cv, n, &Place { at: (21.0, 21.0), r: 12.0, open: 1.0, glow: 0.12, now: 0.6, clip: (0, 42, 0, 42) });
+                    cv
+                }
                 Slot::Sling => sling_picture(n),
                 _ => bolt_picture(n),
             };
@@ -386,6 +390,7 @@ pub fn pictures() -> Vec<(&'static str, Canvas)> {
         .collect()
 }
 
+#[cfg(test)]
 pub fn portal_picture(n: usize, now: f64) -> Canvas {
     let mut cv = Canvas::new(52, 52);
     portal(&mut cv, n, &Place { at: (26.0, 26.0), r: 15.0, open: 1.0, glow: 0.12, now, clip: (0, 52, 0, 52) });
@@ -393,44 +398,54 @@ pub fn portal_picture(n: usize, now: f64) -> Canvas {
 }
 
 fn sling_picture(n: usize) -> Canvas {
-    let mut cv = Canvas::new(46, 48);
+    let mut cv = Canvas::new(38, 42);
     let dir = (0.5f64, -0.866f64);
-    sling(&mut cv, n, &Hold { at: (23.0, 17.0), hold: (23.0 - dir.0 * 11.0, 17.0 - dir.1 * 11.0), dir, charge: 0.35, ground: Some(47.0), now: 0.4 }, glow(0, 0.0).main);
+    sling(&mut cv, n, &Hold { at: (19.0, 15.0), hold: (19.0 - dir.0 * 11.0, 15.0 - dir.1 * 11.0), dir, charge: 0.35, ground: Some(41.0), now: 0.4 }, glow(0, 0.0).main);
     cv
+}
+
+/// A streak of plasma along a line: thin and cold where it starts, wide and hot at its end.
+pub fn streak(cv: &mut Canvas, n: usize, line: &[(f64, f64)], wide: f64) {
+    let (w, h) = (cv.w, cv.h);
+    let long: f64 = line.windows(2).map(|s| (s[1].0 - s[0].0).hypot(s[1].1 - s[0].1)).sum::<f64>().max(1.0);
+    let mut heat = vec![(0.0f64, 0.0f64); (w * h) as usize];
+    let mut far = 0.0;
+    for s in line.windows(2) {
+        let (a, b) = (s[0], s[1]);
+        let d = (b.0 - a.0).hypot(b.1 - a.1);
+        for i in 0..=(d * 2.0) as i32 {
+            let u = (i as f64 / 2.0 / d.max(0.01)).min(1.0);
+            let t = (far + d * u) / long;
+            let (px, py) = (a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u);
+            let r = wide * (0.27 + 0.73 * t);
+            for y in ((py - r) as i32).max(0)..((py + r) as i32 + 2).min(h) {
+                for x in ((px - r) as i32).max(0)..((px + r) as i32 + 2).min(w) {
+                    let k = (1.0 - (x as f64 + 0.5 - px).hypot(y as f64 + 0.5 - py) / r).max(0.0).sqrt() * t.powf(0.8);
+                    let c = &mut heat[(y * w + x) as usize];
+                    if k > c.0 {
+                        *c = (k, t);
+                    }
+                }
+            }
+        }
+        far += d;
+    }
+    for (i, (k, t)) in heat.iter().enumerate().filter(|c| c.1 .0 > 0.06) {
+        let g = glow(n, 0.08 + t * 0.55);
+        let c = match k {
+            k if *k > 0.72 => mix(g.main, 0xffffff, ((k - 0.72) / 0.2).min(1.0)),
+            k if *k > 0.36 => mix(g.low, g.main, (k - 0.36) / 0.36),
+            k => mix(g.deep, g.low, k / 0.36),
+        };
+        put(cv, i as i32 % w, i as i32 / w, c, (k * 3.2).min(1.0));
+    }
 }
 
 /// A bolt on its way up, with its trail and a few sparks.
 fn bolt_picture(n: usize) -> Canvas {
-    let (w, h) = (58, 42);
-    let mut cv = Canvas::new(w, h);
-    let path = |t: f64| (4.0 + 45.0 * t, 37.0 - 27.0 * t.powf(0.8));
-    let mut heat = vec![(0.0f64, 0.0f64); (w * h) as usize];
-    for i in 0..=160 {
-        let t = i as f64 / 160.0;
-        let (px, py) = path(t);
-        let wide = 2.0 + 5.5 * t;
-        for y in 0..h {
-            for x in 0..w {
-                let d = (x as f64 + 0.5 - px).hypot(y as f64 + 0.5 - py);
-                let k = (1.0 - d / wide).max(0.0).sqrt() * t.powf(0.8);
-                let c = &mut heat[(y * w + x) as usize];
-                if k > c.0 {
-                    *c = (k, t);
-                }
-            }
-        }
-    }
-    for (i, (k, t)) in heat.iter().enumerate() {
-        if *k > 0.06 {
-            let g = glow(n, 0.08 + t * 0.55);
-            let c = match k {
-                k if *k > 0.72 => mix(g.main, 0xffffff, ((k - 0.72) / 0.2).min(1.0)),
-                k if *k > 0.36 => mix(g.low, g.main, (k - 0.36) / 0.36),
-                k => mix(g.deep, g.low, k / 0.36),
-            };
-            put(&mut cv, i as i32 % w, i as i32 / w, c, (k * 3.2).min(1.0));
-        }
-    }
+    let mut cv = Canvas::new(56, 40);
+    let line: Vec<(f64, f64)> = (0..=20).map(|i| i as f64 / 20.0).map(|t| (4.0 + 45.0 * t, 37.0 - 27.0 * t.powf(0.8))).collect();
+    streak(&mut cv, n, &line, 7.5);
     for (i, (x, y)) in [(14, 14), (23, 7), (34, 35), (44, 29), (52, 22), (8, 25), (39, 4)].iter().enumerate() {
         let g = glow(n, i as f64 * 0.13);
         rect(&mut cv, x - 1, y - 1, x + 2 + (i % 2) as i32, y + 2 + (i % 2) as i32, g.deep);
@@ -562,6 +577,6 @@ mod tests {
                 }
             }
         }
-        super::super::shot::canvas("looks", &cv);
+        crate::shot::canvas("looks", &cv);
     }
 }

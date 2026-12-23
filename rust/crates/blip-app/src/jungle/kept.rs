@@ -7,6 +7,9 @@ use blip_core::parts::{Slot, PARTS};
 
 use super::cars::Setup;
 
+/// Bananas to a coin.
+pub const BUNCH: u32 = 10;
+
 /// What's been bought: a bit for every one of `PARTS`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Have(pub u32);
@@ -74,7 +77,7 @@ impl Kept {
                 w if w.starts_with('c') => k.on.car = n(rest).unwrap_or(0) as usize,
                 w if w.starts_with('t') => k.on.tyre = n(rest).unwrap_or(0) as usize,
                 w if w.starts_with('p') => k.on.paint = n(rest).unwrap_or(0) as usize,
-                w if w.starts_with('b') => k.bananas = n(rest).unwrap_or(0).min(super::BUNCH - 1),
+                w if w.starts_with('b') => k.bananas = n(rest).unwrap_or(0).min(BUNCH - 1),
                 w if w.starts_with('h') => had = Have(u32::from_str_radix(rest, 16).unwrap_or(0)),
                 _ => {}
             }
@@ -121,6 +124,7 @@ impl Kept {
             Slot::Paint => o.paint,
             Slot::Engine => o.engine as usize,
             Slot::Springs => o.springs as usize,
+            _ => 0,
         };
         with(*o, slot, self.have.next(slot, now))
     }
@@ -131,13 +135,15 @@ impl Kept {
     }
 }
 
-fn with(mut on: Setup, slot: Slot, n: usize) -> Setup {
+/// What's on, with number `n` in this slot.
+pub fn with(mut on: Setup, slot: Slot, n: usize) -> Setup {
     match slot {
         Slot::Car => on.car = n,
         Slot::Tyre => on.tyre = n,
         Slot::Paint => on.paint = n,
         Slot::Engine => on.engine = n > 0,
         Slot::Springs => on.springs = n > 0,
+        _ => {}
     }
     on
 }

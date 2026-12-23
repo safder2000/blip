@@ -296,7 +296,7 @@ pub fn pictures() -> Vec<(&'static str, Canvas)> {
                 cut(&cv)
             }
             Slot::Engine => small(&motor()),
-            Slot::Springs => small(&spring()),
+            _ => small(&spring()),
         };
         (p.id, cv)
     };

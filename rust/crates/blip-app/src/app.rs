@@ -1164,6 +1164,11 @@ impl App {
         }
     }
 
+    /// The game that's being played right now.
+    pub fn game_on(&self) -> Option<&'static str> {
+        self.game.as_ref().map(|_| self.game_id)
+    }
+
     // ------------------------------------------------ games (add-ons, see addons.rs)
     /// Start a game: download it first if needed (it plays as soon as it's here).
     pub fn play_game(&mut self, id: &str) {

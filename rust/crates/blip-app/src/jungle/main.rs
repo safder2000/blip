@@ -74,7 +74,7 @@ use driver::Style;
 use games::fx::Show;
 use games::sound::Sound;
 use games::{pay, say, Flags, Pet};
-use kept::{Have, Kept};
+use kept::{BUNCH, Have, Kept};
 use overlay::Overlay;
 use place::Strip;
 use platform::Screen;
@@ -91,8 +91,6 @@ pub fn log(msg: &str) {
     games::log("jungle", msg);
 }
 
-/// bananas for a coin
-pub const BUNCH: u32 = 10;
 /// the jungle comes up out of the taskbar in this long, and goes back
 const GROW: f64 = 0.8;
 const SINK: f64 = 0.55;

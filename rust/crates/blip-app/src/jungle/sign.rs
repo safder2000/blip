@@ -102,7 +102,7 @@ fn icon(slot: Slot) -> &'static [&'static str; 7] {
         Slot::Tyre => &TYRE,
         Slot::Paint => &BRUSH,
         Slot::Engine => &MOTOR,
-        Slot::Springs => &SPRING,
+        _ => &SPRING,
     }
 }
 
@@ -147,7 +147,7 @@ impl Sign {
             None => {
                 // a banana, and how many of the bunch
                 super::draw::banana(&mut cv, scene, x, 1);
-                for i in 0..super::BUNCH as i32 {
+                for i in 0..super::kept::BUNCH as i32 {
                     let (px, py) = (x + 13 + (i % 5) * 3, y + 1 + (i / 5) * 3);
                     cv.rect(px, py, px + 2, py + 2, if (i as u32) < says.bananas { 0xffe15a } else { mix(WOOD[2], INK, 0.35) });
                 }
