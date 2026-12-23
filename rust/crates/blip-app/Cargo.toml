@@ -21,6 +21,11 @@ path = "src/hoops/main.rs"
 name = "blip-plasma"
 path = "src/plasma/main.rs"
 
+# and the Jungle drive
+[[bin]]
+name = "blip-jungle"
+path = "src/jungle/main.rs"
+
 [dependencies]
 blip-pet = { path = "../blip-pet" }
 blip-ui = { path = "../blip-ui" }
