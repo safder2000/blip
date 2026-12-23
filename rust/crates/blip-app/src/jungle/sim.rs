@@ -5,7 +5,8 @@
 //! One pedal. Held: gas, and in the air the nose comes up. Let go: it rolls, and the nose drops.
 //! x goes right, y up, an angle up is positive.
 
-use super::cars::{Car, Tyre, CARS, TYRES};
+use super::cars::{fitted, Car, Setup, Tyre, TYRES};
+use super::garage::Stance;
 use super::track::{Ground, Track};
 
 /// seconds a step
@@ -55,8 +56,7 @@ pub struct Hits {
 
 #[derive(Clone)]
 pub struct Sim {
-    pub car: usize,
-    pub tyre: usize,
+    pub on: Setup,
     pub x: f64,
     pub y: f64,
     pub vx: f64,
@@ -146,14 +146,14 @@ impl Decks {
 
 impl Sim {
     /// Standing still at `x`.
-    pub fn new(car: usize, tyre: usize, x: f64, t: &Track) -> Sim {
-        let c = &CARS[car];
+    pub fn new(on: impl Into<Setup>, x: f64, t: &Track) -> Sim {
+        let on = on.into();
+        let c = fitted(on);
         let slope = ((t.height(x + 14.0) - t.height(x - 14.0)) / 28.0).atan();
         let wheel = Wheel { hang: c.travel - c.sag, ..Wheel::default() };
         let engine = Engine { rpm: c.idle, gear: 0, shifting: 0.0, since: 9.0, gas: 0.0 };
         let mut s = Sim {
-            car,
-            tyre,
+            on,
             x,
             y: 0.0,
             vx: 0.0,
@@ -180,9 +180,9 @@ impl Sim {
         s
     }
 
-    /// Another vehicle, or other tyres, in the same place and just as fast.
-    pub fn swap(&self, car: usize, tyre: usize, t: &Track) -> Sim {
-        let mut n = Sim::new(car, tyre, self.x, t);
+    /// Another vehicle, or something else on it, in the same place and just as fast.
+    pub fn swap(&self, on: Setup, t: &Track) -> Sim {
+        let mut n = Sim::new(on, self.x, t);
         let up = (self.y - t.height(self.x) - self.spec().height()).max(0.0);
         (n.y, n.vx, n.vy, n.a, n.w) = (n.y + up + 5.0, self.vx, self.vy.max(0.0), if self.grounded() { n.a } else { self.a }, 0.0);
         n.decks = self.decks.clone();
@@ -193,10 +193,10 @@ impl Sim {
     }
 
     pub fn spec(&self) -> &'static Car {
-        &CARS[self.car]
+        fitted(self.on)
     }
     pub fn tyres(&self) -> &'static Tyre {
-        &TYRES[self.tyre]
+        &TYRES[self.on.tyre]
     }
     pub fn radius(&self, i: usize) -> f64 {
         self.spec().r[i] * self.tyres().size
@@ -216,6 +216,12 @@ impl Sim {
         let (x, y) = self.spec().axles[i];
         // (bigger tyres lift it, they don't dig in)
         self.at((x, y - self.wheels[i].hang))
+    }
+
+    /// All its picture needs to know.
+    pub fn stance(&self) -> Stance {
+        let hub = |i: usize| (self.hub(i).0 - self.x, self.hub(i).1 - self.y);
+        Stance { on: self.on, a: self.a, hubs: [hub(0), hub(1)], turns: [self.wheels[0].turn, self.wheels[1].turn] }
     }
 
     pub fn grounded(&self) -> bool {

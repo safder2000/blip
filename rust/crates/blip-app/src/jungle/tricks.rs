@@ -114,7 +114,7 @@ mod tests {
                 let mut names = vec![];
                 for (n, style) in [(6u32, Style::Careful), (12, Style::Tricks), (30, Style::Careful), (40, Style::Tricks)] {
                     let t = Track::new(seed, (n..n + 3).map(|n| stretch(seed, n)).collect());
-                    let mut s = Sim::new(c, 0, n as f64 * LEG + 40.0, &t);
+                    let mut s = Sim::new((c, 0), n as f64 * LEG + 40.0, &t);
                     let (mut tricks, mut gas, mut tips) = (Tricks::default(), false, 0);
                     for i in 0..960 * 60 {
                         if i % 32 == 0 {
@@ -124,7 +124,7 @@ mod tests {
                         names.extend(tricks.look(&s, &t, STEP).unwrap_or_default().iter().map(|k| k.name));
                         if s.tipped {
                             tips += 1;
-                            s = Sim::new(c, 0, if tips % 3 == 0 { past(&t, s.x) } else { back(&t, s.x) }, &t);
+                            s = Sim::new((c, 0), if tips % 3 == 0 { past(&t, s.x) } else { back(&t, s.x) }, &t);
                         }
                         if s.x > t.end() - 260.0 {
                             break;

@@ -9,23 +9,25 @@
 //! first (`driver`). It goes on where you stopped the last time. Tipping over costs nothing but a
 //! moment.
 //!
-//! Further on, other vehicles and tyres stand overgrown by the way: drive up to one and it's yours.
-//! Swap them on the sign in the corner, or by a tap on the vehicle or a wheel while it stands still.
+//! It comes with the jeep. Other vehicles, tyres, paint, a bigger engine and softer springs are in Blip's
+//! shop (`blip_core::parts`), and nothing of it is needed to get through. What you have you change on the
+//! sign in the corner, or by a tap on the vehicle or a wheel while it stands still.
 //!
 //! Every ten bananas pay a coin; big jumps, flips, rivers cleared and wheelies pay more (`tricks`,
 //! `blip_core::games`), celebrated like in the other games (`games::fx`).
 //!
 //!     blip-jungle --species bunny --palette peach --stage adult --wear party --coins-left 20
-//!                 --coins-hour 40 --at X,Y --keep "4k2f9 1230 c1 t2 b4"
+//!                 --coins-hour 40 --at X,Y --keep "4k2f9 1230 c1 t2 p0 b4 h11"
+//!                 --have jungle-buggy,jungle-mud
 //!
 //! Prints a line of JSON for every single coin, {"coin":1}; {"keep":"..."} whenever it has got
 //! further (`kept`), which Blip hands back the next time; and one when it ends:
 //! {"score":N,"shots":M,"x":X,"y":Y} (N: how far, in kilometres; where the pet is).
 //! `--sound N` is Blip's volume (`games::sound`); without it there's no sound.
 //! For tests: `--auto` drives by itself and `--flat` with the pedal down all the time, `--tricks`
-//! goes for flips and wheelies, `--seconds N`
-//! stops after that long, `--seed N` is a certain jungle, `--from N` starts at metre N, `--car N` and
-//! `--tyre N` whether found or not, `--mouse "2,300,90,1;3,300,90,0"` moves a pretend mouse (at 2 s
+//! goes for flips and wheelies, `--seconds N` stops after that long, `--seed N` is a certain jungle,
+//! `--from N` starts at metre N, `--have all` has everything, `--car N`, `--tyre N`, `--paint N`,
+//! `--engine` and `--springs` put something on whether it's there or not, `--mouse "2,300,90,1;3,300,90,0"` moves a pretend mouse (at 2 s
 //! it's at pixel 300,90 of the strip with the button down, and so on), `--screens
 //! "0,0,1920,1080,1,48;1920,0,1920,1080,1,48|9:0,0,..."` are made-up screens (`place::made_up`), and
 //! other ones from the 9th second.
@@ -61,6 +63,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use blip_core::games::{Purse, Reward};
+use blip_core::parts::Slot;
 use blip_core::Rng;
 use blip_pet::body::Geo;
 use blip_pet::pixfont::text_width;
@@ -71,7 +74,7 @@ use driver::Style;
 use games::fx::Show;
 use games::sound::Sound;
 use games::{pay, say, Flags, Pet};
-use kept::{Find, Kept, FINDS};
+use kept::{Have, Kept};
 use overlay::Overlay;
 use place::Strip;
 use platform::Screen;
@@ -123,7 +126,7 @@ enum Phase {
 struct Hold {
     since: f64,
     /// it went down on the standing vehicle: maybe only a tap
-    tap: Option<Find>,
+    tap: Option<Slot>,
 }
 
 struct Game {
@@ -148,8 +151,6 @@ struct Game {
     /// the next stretch, being made
     coming: Option<JoinHandle<track::Leg>>,
     picked: HashSet<(u32, usize)>,
-    /// what stands by the way on the track there is
-    finds: Vec<(Find, Sim)>,
     sim: Sim,
     /// driving time not driven yet
     owed: f64,
@@ -220,7 +221,7 @@ impl Game {
             return None;
         }
         let mut rng = Rng::new();
-        let mut kept = Kept::read(f.text("keep").unwrap_or(""), (rng.f() * 4294967296.0) as u64);
+        let mut kept = Kept::read(f.text("keep").unwrap_or(""), (rng.f() * 4294967296.0) as u64, Have::read(f.text("have").unwrap_or("")));
         if let Some(n) = f.count("seed") {
             kept.seed = n;
         }
@@ -228,11 +229,16 @@ impl Game {
             kept.far = n as u32;
         }
         if let Some(n) = f.count("car") {
-            kept.car = (n as usize).min(cars::CARS.len() - 1);
+            kept.on.car = (n as usize).min(cars::CARS.len() - 1);
         }
         if let Some(n) = f.count("tyre") {
-            kept.tyre = (n as usize).min(cars::TYRES.len() - 1);
+            kept.on.tyre = (n as usize).min(cars::TYRES.len() - 1);
         }
+        if let Some(n) = f.count("paint") {
+            kept.on.paint = (n as usize).min(cars::PAINTS - 1);
+        }
+        kept.on.engine |= f.has("engine");
+        kept.on.springs |= f.has("springs");
         let t = Instant::now();
         // the stretch it goes on from, the one before and the one after
         let (n, seed) = (kept.stretch(), kept.seed);
@@ -242,7 +248,7 @@ impl Game {
             return None;
         }
         // right where it was, or a bit back where it's flat
-        let sim = Sim::new(kept.car, kept.tyre, if kept.far == 0 { 40.0 } else { driver::back(&track, kept.far as f64 * METRE + 20.0) }, &track);
+        let sim = Sim::new(kept.on, if kept.far == 0 { 40.0 } else { driver::back(&track, kept.far as f64 * METRE + 20.0) }, &track);
         log(&format!("track {seed}, {} m, made in {} ms", kept.far, t.elapsed().as_millis()));
         let home = screens[place::nearest(&screens, at.0, at.1)];
         let small = |clicks: bool| Overlay::new(el, 10, 10, home.work.left as i32, home.work.top as i32, clicks);
@@ -266,7 +272,6 @@ impl Game {
             track,
             coming: None,
             picked: HashSet::new(),
-            finds: vec![],
             sim,
             owed: 0.0,
             phase: Phase::Coming,
@@ -319,7 +324,6 @@ impl Game {
             g.view.never_catch_clicks();
         }
         g.lay_out(home);
-        g.place_finds();
         Some(g)
     }
 
@@ -396,7 +400,7 @@ impl Game {
     }
 
     /// The part of the standing vehicle the mouse is on.
-    fn over(&self) -> Option<Find> {
+    fn over(&self) -> Option<Slot> {
         if self.phase != Phase::Driving || self.sim.speed() > 9.0 || !self.sim.grounded() {
             return None;
         }
@@ -405,11 +409,17 @@ impl Game {
             let h = self.sim.hub(i);
             let (x, y) = self.cell(h.0, h.1);
             if (mx - x).hypot(my - y) < self.sim.radius(i) + 1.0 {
-                return Some(Find::Tyre(0));
+                return Some(Slot::Tyre);
             }
         }
         let (x, y) = self.cell(self.sim.x, self.sim.y + 5.0);
-        ((mx - x).abs() < 23.0 && (my - y).abs() < 15.0).then_some(Find::Car(0))
+        ((mx - x).abs() < 23.0 && (my - y).abs() < 15.0).then_some(Slot::Car)
+    }
+
+    /// What the sign has a picture of: whatever there is to change.
+    fn parts(&self) -> Vec<(Slot, bool)> {
+        let k = &self.kept;
+        [(Slot::Car, true), (Slot::Tyre, true), (Slot::Paint, true), (Slot::Engine, k.on.engine), (Slot::Springs, k.on.springs)].into_iter().filter(|p| k.choice(p.0)).collect()
     }
 
     // ------------------------------------------------ the loop
@@ -428,7 +438,6 @@ impl Game {
         if self.coming.as_ref().is_some_and(|c| c.is_finished() || self.track.end() < self.sim.x + self.strip.w as f64) {
             if let Some(l) = self.coming.take().and_then(|c| c.join().ok()) {
                 self.track.legs.push(l);
-                self.place_finds();
             }
         }
         if self.coming.is_none() && self.track.end() < self.sim.x + 2.2 * LEG {
@@ -439,15 +448,6 @@ impl Game {
             let old = self.track.legs.remove(0);
             self.picked.retain(|p| p.0 != old.n);
         }
-    }
-
-    /// What you don't have yet, where it stands.
-    fn place_finds(&mut self) {
-        let (t, kept, legs) = (&self.track, &self.kept, self.track.legs[0].n..=self.track.legs[self.track.legs.len() - 1].n);
-        self.finds = FINDS.iter().filter(|(n, f)| legs.contains(n) && !kept.has(*f)).map(|(n, f)| {
-            let car = if let Find::Car(c) = f { *c } else { 0 };
-            (*f, Sim::new(car, 0, *n as f64 * LEG + 30.0, t))
-        }).collect();
     }
 
     /// The camera: the vehicle's a third of the way across, further back the faster it goes.
@@ -495,6 +495,13 @@ impl Game {
                 self.bob.1 = -46.0;
                 self.sim.vy -= 16.0;
                 self.stuck = (self.sim.x, now);
+                if std::mem::take(&mut self.kept.fresh) {
+                    // the first drive with something from the shop
+                    self.sound.play("fresh", &noises::fresh());
+                    self.leaves(self.sim.x, self.sim.y);
+                    self.glow = 1.0;
+                    self.keep();
+                }
                 self.go(Phase::Driving, now);
             }
             Phase::Tipped => {
@@ -534,7 +541,7 @@ impl Game {
         let quiet = if self.gas || self.sim.speed() > 3.0 { 0.0 } else { ((now - self.lively - IDLE) / 1.5).clamp(0.0, 1.0) };
         let on = self.phase == Phase::Driving && quiet < 1.0;
         let (rpm, work) = self.sim.heard();
-        self.sound.own(engine::Engine::start, on.then(|| engine::how(self.sim.car, rpm, work, 1.0 - quiet)));
+        self.sound.own(engine::Engine::start, on.then(|| engine::how(self.sim.on, rpm, work, 1.0 - quiet)));
     }
 
     /// Gas?
@@ -555,10 +562,8 @@ impl Game {
         }
         self.hold = None;
         if now - h.since <= TAP {
-            match h.tap {
-                Some(Find::Car(_)) => self.change(self.kept.next_car(), self.kept.tyre, now),
-                Some(Find::Tyre(_)) => self.change(self.kept.car, self.kept.next_tyre(), now),
-                None => {}
+            if let Some(slot) = h.tap {
+                self.change(slot, now);
             }
         }
         false
@@ -637,9 +642,6 @@ impl Game {
             self.kept.far = far;
             if next > had {
                 self.keep();
-                if let Some((_, f)) = FINDS.iter().find(|f| f.0 == next) {
-                    self.found(*f, now);
-                }
             }
         }
     }
@@ -735,36 +737,20 @@ impl Game {
         self.show = Some(Show { t0: now, at, counter, times: r.times, name: r.name(), coins, s: 0.36 });
     }
 
-    /// Got as far as something that stands by the way: it's yours, and you're in it.
-    fn found(&mut self, f: Find, now: f64) {
-        log(&format!("found {f:?}"));
-        self.place_finds();
-        self.sound.play("found", &noises::found());
-        match f {
-            Find::Car(c) => self.put_on(c, self.kept.tyre, now),
-            Find::Tyre(t) => self.put_on(self.kept.car, t, now),
-        }
-    }
-
-    /// Asked for on the sign or by a tap.
-    fn change(&mut self, car: usize, tyre: usize, now: f64) {
-        if (car, tyre) != (self.sim.car, self.sim.tyre) {
-            self.sound.play("swap", &noises::swap());
-            self.put_on(car, tyre, now);
-        }
-    }
-
-    fn put_on(&mut self, car: usize, tyre: usize, now: f64) {
-        if (car, tyre) == (self.sim.car, self.sim.tyre) {
+    /// Asked for on the sign or by a tap: the next vehicle, the next paint, an engine in or out.
+    fn change(&mut self, slot: Slot, now: f64) {
+        let on = self.kept.next(slot);
+        if on == self.sim.on {
             return;
         }
-        (self.kept.car, self.kept.tyre) = (car, tyre);
-        self.sim = self.sim.swap(car, tyre, &self.track);
+        self.sound.play("swap", &noises::swap());
+        self.kept.on = on;
+        self.sim = self.sim.swap(on, &self.track);
         self.leaves(self.sim.x, self.sim.y);
         self.glow = 1.0;
         self.lively = now;
         self.keep();
-        log(&format!("{} on {} tyres", cars::CARS[car].name, cars::TYRES[tyre].name));
+        log(&format!("{on:?}"));
     }
 
     /// Over it went: the pet tumbles out.
@@ -801,7 +787,7 @@ impl Game {
 
     fn set_down(&mut self, x: f64, now: f64) {
         let old = self.sim.x;
-        self.sim = Sim::new(self.kept.car, self.kept.tyre, x, &self.track);
+        self.sim = Sim::new(self.kept.on, x, &self.track);
         self.sim.y += 7.0;
         // (the camera glides there)
         self.off += x.round() - old.round();
@@ -836,8 +822,7 @@ impl Game {
                 self.sound.mute(self.kept.mute);
                 return self.keep();
             }
-            Some(Button::Car) => return if self.phase == Phase::Driving { self.change(self.kept.next_car(), self.kept.tyre, now) },
-            Some(Button::Tyre) => return if self.phase == Phase::Driving { self.change(self.kept.car, self.kept.next_tyre(), now) },
+            Some(Button::Part(slot)) => return if self.phase == Phase::Driving { self.change(slot, now) },
             None => {}
         }
         let ((mx, my), at) = (self.mouse(), self.sign_at());
@@ -909,7 +894,7 @@ impl Game {
         let mood = if self.sim.air > 0.45 { "held" } else if self.gas || self.show.is_some() || now - self.lively < 3.0 { "happy" } else { "normal" };
         let blink = self.frame % 15 == 0;
         self.scene.garage.seat(&self.pet.stand(mood, 1, self.frame, false, blink));
-        let over = self.over().is_some() && !self.gas && (self.kept.next_car() != self.kept.car || self.kept.next_tyre() != self.kept.tyre);
+        let over = !self.gas && self.over().is_some_and(|slot| self.kept.choice(slot));
         self.glow = (self.glow - 0.05).max(if over { 0.16 } else { 0.0 });
         let mut cv = std::mem::replace(&mut self.cv, Canvas::new(1, 1));
         let v = View {
@@ -920,7 +905,6 @@ impl Game {
             grown: self.grown,
             picked: &self.picked,
             bits: &self.bits,
-            finds: &self.finds,
             car: true,
             pet: matches!(self.phase, Phase::Driving | Phase::Moving),
             lean: self.lean.0,
@@ -938,8 +922,7 @@ impl Game {
             coins: self.shown,
             more: self.purse.more_in(blip_core::now()).map(|m| m as u64),
             bump: self.show.as_ref().is_some_and(|s| s.bump(now)),
-            cars: self.kept.next_car() != self.kept.car,
-            tyres: self.kept.next_tyre() != self.kept.tyre,
+            parts: self.parts(),
             // (nothing to switch when Blip itself is silent)
             mute: (!self.sound.blip_silent()).then_some(self.kept.mute),
         };
@@ -1171,14 +1154,46 @@ mod pictures {
                 let f = games::Flags::of(format!("--species {sp} --palette {pal} --wear {wear}").split(' ').map(str::to_string));
                 g.seat(&games::Pet::from(&f).stand(if tyre == 2 { "wow" } else { "happy" }, 1, 0, false, false));
                 let t = track::Track::new(1, vec![track::Leg::make(1, 0, 0)]);
-                let mut s = sim::Sim::new(car, tyre, 60.0, &t);
+                let mut s = sim::Sim::new((car, tyre), 60.0, &t);
                 for _ in 0..900 { s.step(&t, false) }
                 s.a += [0.0, 0.35, -0.5, 1.9][tyre];
                 s.wheels[0].turn = tyre as f64;
-                g.draw(&mut cv, &s, 40.0 + 68.0 * car as f64 + if tyre % 2 == 1 { 276.0 } else { 0.0 }, 50.0 + 70.0 * tyre as f64 - if tyre > 2 { 10.0 } else { 0.0 }, 0.0, 0.0, true, 0.0);
+                g.draw(&mut cv, &s.stance(), 40.0 + 68.0 * car as f64 + if tyre % 2 == 1 { 276.0 } else { 0.0 }, 50.0 + 70.0 * tyre as f64 - if tyre > 2 { 10.0 } else { 0.0 }, 0.0, 0.0, true, 0.0);
             }
         }
         save("garage", &cv, 0xdfe6ea, 4);
+    }
+
+    /// What the shop shows, every paint on every vehicle, and what's built in.
+    #[test]
+    #[ignore]
+    fn parts() {
+        let mut all = Canvas::new(500, 400);
+        for (i, (_, p)) in garage::pictures().iter().enumerate() {
+            let (x, y) = if i < 9 { (2 + 55 * i as i32, 48) } else { (2 + 62 * (i as i32 - 9), 392) };
+            garage::blit(&mut all, p, x, y - p.h);
+        }
+        let mut cv = Canvas::new(500, 50);
+        let mut g = garage::Garage::new();
+        g.seat(&games::Pet::from(&games::Flags::of(["--species", "bunny", "--palette", "peach"].map(str::to_string).into_iter())).stand("happy", 1, 0, false, false));
+        for car in 0..4 {
+            for k in 0..8 {
+                let on = cars::Setup { car, tyre: 0, paint: k % 7, engine: k == 7, springs: k == 7 };
+                g.draw(&mut all, &garage::Stance::still(on), 32.0 + 62.0 * k as f64, 85.0 + 56.0 * car as f64, 0.0, 0.0, k % 2 == 0, 0.0);
+            }
+        }
+        for (k, (engine, springs)) in [(false, false), (true, false), (false, true), (true, true)].into_iter().enumerate() {
+            let mut st = garage::Stance::still(cars::Setup { car: k, tyre: k, paint: 0, engine, springs });
+            st.a = 0.4;
+            g.draw(&mut cv, &st, 32.0 + 62.0 * k as f64, 25.0, 0.0, 0.0, true, 0.0);
+        }
+        garage::blit(&mut all, &cv, 0, 290);
+        let mut s = sign::Sign::default();
+        let k = kept::Kept::read("1 1234", 1, kept::Have::read("all"));
+        let parts = [Slot::Car, Slot::Tyre, Slot::Paint, Slot::Engine, Slot::Springs].map(|p| (p, p != Slot::Engine)).into_iter().filter(|p| k.choice(p.0)).collect();
+        s.paint(&sign::Says { metres: 1234, bananas: 3, coins: 12, parts, mute: Some(false), ..Default::default() }, None, &draw::Scene::new());
+        garage::blit(&mut all, s.cv.as_ref().unwrap(), 260, 310);
+        save("parts", &all, 0xdfe6ea, 3);
     }
 
     /// A long look at the track: `BLIP_LOOK=seed,stretch` picks where.
@@ -1200,10 +1215,10 @@ mod pictures {
                 let mut at = t.legs.iter().flat_map(|l| &l.pieces).filter(|p| format!("{:?}", p.kind) == k);
                 x = at.nth(i).map_or(x, |p| p.parts.first().map_or(p.x0, |q| q.0) - 30.0);
             }
-            let mut sim = sim::Sim::new(i % 4, i % 3, x, &t);
+            let mut sim = sim::Sim::new((i % 4, i % 3), x, &t);
             for _ in 0..900 { sim.step(&t, false) }
             let mut cv = Canvas::new(640, 112);
-            let v = draw::View { track: &t, sim: &sim, cam: x as i32 - 180, now: 3.0 + i as f64, grown: 1.0, picked: &Default::default(), bits: &Default::default(), finds: &[], car: true, pet: true, lean: 0.0, bob: 0.0, glow: 0.0 };
+            let v = draw::View { track: &t, sim: &sim, cam: x as i32 - 180, now: 3.0 + i as f64, grown: 1.0, picked: &Default::default(), bits: &Default::default(), car: true, pet: true, lean: 0.0, bob: 0.0, glow: 0.0 };
             s.draw(&mut cv, &v);
             garage::blit(&mut sheet, &cv, 0, 116 * i as i32);
         }

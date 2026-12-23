@@ -8,9 +8,8 @@ use blip_core::Rng;
 use blip_ui::Canvas;
 
 use super::art::{banana_color, between, edge, look, Garden, Look, BANANA, EDGE};
-use super::garage::{blit, tyre, Garage};
+use super::garage::{blit, Garage};
 use super::games::fx::{fill, mix};
-use super::kept::{Find, FINDS};
 use super::sim::{Sim, PLANK};
 use super::track::{smooth, Biome, Ground, Kind, Leg, Piece, Track, LEG, TOP};
 
@@ -165,8 +164,6 @@ pub struct View<'a> {
     /// bananas that are gone: stretch and which one
     pub picked: &'a HashSet<(u32, usize)>,
     pub bits: &'a Bits,
-    /// what stands by the way for you
-    pub finds: &'a [(Find, Sim)],
     /// the vehicle's there, and somebody's in it
     pub car: bool,
     pub pet: bool,
@@ -271,12 +268,9 @@ impl Scene {
                 }
             }
         }
-        for (what, stands) in v.finds {
-            self.find(cv, v, *what, stands, down);
-        }
         if v.car {
             let (cx, cy) = (v.sim.x.round() - v.cam as f64, (cv.h - self.lift + down) as f64 - v.sim.y);
-            self.garage.draw(cv, v.sim, cx, cy, v.lean, v.bob, v.pet, v.glow);
+            self.garage.draw(cv, &v.sim.stance(), cx, cy, v.lean, v.bob, v.pet, v.glow);
         }
         self.front(cv, v, down);
         if v.grown >= 1.0 {
@@ -316,10 +310,6 @@ impl Scene {
                 if t.water(x - 5.0) > foot - 1.0 || t.water(x + 5.0) > foot - 1.0 || (t.ground(x) == Ground::Stone && (lane == 2 || t.height(x) > foot + 3.0)) || t.ground(x) == Ground::Mud || t.bridges(x - 2.0, x + 2.0).next().is_some() {
                     continue;
                 }
-                // (a clearing for what stands by the way)
-                if FINDS.iter().any(|f| (x - f.0 as f64 * LEG - 30.0).abs() < 32.0) {
-                    continue;
-                }
                 // (nor right behind a kicker: that has to be seen)
                 if lane == 2 && t.leg(x).pieces.iter().any(|p| p.kind == Kind::Ramp && x > p.parts[0].0 - 6.0 && x < p.parts[0].1 + 12.0) {
                     continue;
@@ -340,58 +330,6 @@ impl Scene {
                 let sunk = ((1.0 - k) * (p.tall + 6) as f64).round() as i32;
                 let y = self.row(cv, foot) + 2 - pic.h + sunk + down;
                 blit(cv, pic, x.round() as i32 - v.cam - p.foot, y);
-            }
-        }
-    }
-
-    /// A vehicle, or a pile of tyres, that somebody left here long ago.
-    fn find(&mut self, cv: &mut Canvas, v: &View, what: Find, s: &Sim, down: i32) {
-        let (x, y) = (s.x.round() - v.cam as f64, (cv.h - self.lift + down) as f64 - s.y);
-        if x < -40.0 || x > cv.w as f64 + 40.0 {
-            return;
-        }
-        let l = colours(v.track, s.x).0;
-        let base = (cv.h - self.lift + down) as f64 - v.track.height(s.x);
-        let wide = match what {
-            Find::Car(_) => {
-                self.garage.draw(cv, s, x, y, 0.0, 0.0, false, 0.0);
-                22
-            }
-            Find::Tyre(k) => {
-                // two lying side by side, one on top
-                for (dx, dy) in [(-8.0, 7.0), (8.0, 7.0), (0.0, 20.5)] {
-                    tyre(cv, k, x + dx, base - dy, 7.0, dx * 0.4);
-                }
-                14
-            }
-        };
-        // creepers have grown over it
-        let seed = s.x as i64;
-        for i in 0..6 {
-            let from = -wide + (2 * wide + 1) * i / 5;
-            let high = 8.0 + 13.0 * part(seed, i as i64) * if i % 5 == 0 { 0.5 } else { 1.0 };
-            for d in 0..high as i32 {
-                let (px, py) = (x as i32 + from + ((d as f64 * 0.35 + i as f64).sin() * 2.4) as i32, base as i32 - d);
-                put(cv, px, py, l.leaf[2]);
-                if d % 3 == 1 {
-                    let side = if d % 2 == 0 { 1 } else { -1 };
-                    put(cv, px + side, py, l.leaf[1]);
-                    put(cv, px + side * 2, py - 1, l.leaf[0]);
-                    put(cv, px + side, py - 1, l.leaf[1]);
-                }
-            }
-        }
-        // and here and there it still shines
-        for i in 0..3i64 {
-            let t = v.now * 0.8 + i as f64 * 0.37;
-            let (n, k) = (t.floor() as i64, t.fract());
-            if k < 0.35 {
-                let (sx, sy) = (x as i32 + (part(n, i + 7) * 2.0 * wide as f64) as i32 - wide, base as i32 - 4 - (part(n, i + 11) * 20.0) as i32);
-                let r = if (0.1..0.25).contains(&k) { 2 } else { 1 };
-                for d in -r..=r {
-                    put(cv, sx + d, sy, 0xffffff);
-                    put(cv, sx, sy + d, 0xffffff);
-                }
             }
         }
     }

@@ -35,8 +35,8 @@ pub fn paid(times: u64) -> Vec<Note> {
     v
 }
 
-/// Something new stood by the way.
-pub fn found() -> Vec<Note> {
+/// Setting off with something new from the shop.
+pub fn fresh() -> Vec<Note> {
     [(261.63, 0.0), (392.0, 0.1), (523.25, 0.2), (659.26, 0.3), (783.99, 0.4), (1046.5, 0.58), (523.25, 0.58)].iter().flat_map(|(hz, t)| bar(*hz, 0.24, *t)).collect()
 }
 
@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn they_are_short_and_never_loud() {
-        let all = [("banana", banana(1)), ("tenth", banana(10)), ("bunch", paid(1)), ("trick", paid(3)), ("double", paid(6)), ("found", found()), ("swap", swap()), ("thud", thud(1.0)), ("splash", splash(1.0)), ("tumble", tumble()), ("plank", plank(3))];
+        let all = [("banana", banana(1)), ("tenth", banana(10)), ("bunch", paid(1)), ("trick", paid(3)), ("double", paid(6)), ("fresh", fresh()), ("swap", swap()), ("thud", thud(1.0)), ("splash", splash(1.0)), ("tumble", tumble()), ("plank", plank(3))];
         let full = heard(&[Note::new(Shape::Soft(6.0), 600.0, 0.5, 1.0).fall(0.0)]).iter().fold(0.0f32, |a, b| a.max(b.abs()));
         for (name, notes) in all {
             let pcm = heard(&notes);

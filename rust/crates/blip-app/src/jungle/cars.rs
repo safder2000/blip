@@ -2,8 +2,63 @@
 //! A unit is a pixel of the game (12 of them are a metre), measured from the vehicle's middle of
 //! weight, y up.
 
-use super::track::Ground;
+use std::sync::OnceLock;
 
+/// What the wheels are on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ground {
+    Dirt,
+    Mud,
+    Wood,
+    Stone,
+    Stream,
+}
+
+/// What somebody drives: which of the vehicles, tyres and paints (0: the ones the game comes with),
+/// and what's built in. The numbers are the `n` of `blip_core::parts`, and never change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Setup {
+    pub car: usize,
+    pub tyre: usize,
+    pub paint: usize,
+    pub engine: bool,
+    pub springs: bool,
+}
+
+impl From<(usize, usize)> for Setup {
+    fn from((car, tyre): (usize, usize)) -> Setup {
+        Setup { car, tyre, ..Setup::default() }
+    }
+}
+
+pub const PAINTS: usize = 7;
+
+/// A vehicle with what's built into it.
+pub fn fitted(on: Setup) -> &'static Car {
+    static ALL: OnceLock<Vec<Car>> = OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let of = |c: &Car, engine: bool, springs: bool| {
+            let mut c = c.clone();
+            if engine {
+                // it pulls harder, and every gear reaches further
+                c.pull *= 1.28;
+                c.gears = Box::leak(c.gears.iter().map(|g| g * 1.1).collect());
+                c.idle *= 0.94;
+            }
+            if springs {
+                // a longer way to go down, and softer all along it
+                c.travel *= 1.4;
+                c.sag *= 1.3;
+                c.damp *= 1.05;
+            }
+            c
+        };
+        CARS.iter().flat_map(|c| [(false, false), (true, false), (false, true), (true, true)].map(|(e, s)| of(c, e, s))).collect()
+    });
+    &all[on.car * 4 + on.engine as usize + 2 * on.springs as usize]
+}
+
+#[derive(Clone)]
 pub struct Car {
     /// (for the log: the game itself never says it)
     pub name: &'static str,
@@ -185,7 +240,7 @@ mod tests {
 
     #[test]
     fn every_vehicle_stands_on_its_wheels() {
-        for c in &CARS {
+        for c in (0..CARS.len() * 4).map(|i| fitted(Setup { engine: i % 2 == 1, springs: i / 2 % 2 == 1, ..(i / 4, 0).into() })) {
             assert!(c.gears.windows(2).all(|g| g[1] > g[0]), "{}", c.name);
             assert!((c.drive[0] + c.drive[1] - 1.0).abs() < 1e-9);
             // nothing scrapes while it's just standing there
@@ -193,6 +248,19 @@ mod tests {
             assert!(c.hull.iter().all(|p| p.1 + h > 3.0), "{} drags its belly", c.name);
             assert!(c.height() + c.head().1 < 40.0, "{} is too tall", c.name);
         }
+    }
+
+    #[test]
+    fn everything_that_can_be_bought_is_here() {
+        use blip_core::parts::{of, Slot};
+        for (slot, many) in [(Slot::Car, CARS.len()), (Slot::Tyre, TYRES.len()), (Slot::Paint, PAINTS), (Slot::Engine, 2), (Slot::Springs, 2)] {
+            let mut n: Vec<usize> = of("jungle").filter(|p| p.slot == slot).map(|p| p.n as usize).collect();
+            n.sort();
+            assert_eq!(n, (1..many).collect::<Vec<_>>(), "{slot:?}: one of each, and 0 comes with the game");
+        }
+        let (plain, big, soft) = (fitted((0, 0).into()), fitted(Setup { engine: true, ..Setup::default() }), fitted(Setup { springs: true, ..Setup::default() }));
+        assert!(big.pull > plain.pull && big.gears.last() > plain.gears.last() && big.travel == plain.travel);
+        assert!(soft.height() > plain.height() + 1.0 && soft.pull == plain.pull);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The wooden sign in the corner: how far, bananas on the way to a coin, coins, what else there is
 //! to drive, and an x. Small pictures, no words to read.
 
+use blip_core::parts::Slot;
 use blip_pet::pixfont::{glyph, text_width};
 use blip_ui::Canvas;
 
@@ -18,9 +19,8 @@ pub struct Says {
     pub more: Option<u64>,
     /// the counter hops
     pub bump: bool,
-    /// there's more than one vehicle, more than one kind of tyres
-    pub cars: bool,
-    pub tyres: bool,
+    /// what there's more than one of, or that's there to switch (is it on?)
+    pub parts: Vec<(Slot, bool)>,
     /// the sound switch: off?
     pub mute: Option<bool>,
 }
@@ -30,8 +30,7 @@ pub struct Says {
 pub enum Button {
     Close,
     Sound,
-    Car,
-    Tyre,
+    Part(Slot),
 }
 
 #[derive(Default)]
@@ -67,9 +66,22 @@ fn picture(cv: &mut Canvas, x: i32, y: i32, rows: &[&str], c: u32) {
 }
 
 const CAR: [&str; 7] = ["...####....", "..#...##...", ".#########.", "###########", "###########", ".##.....##.", ".##.....##."];
+const BRUSH: [&str; 7] = [".......##", "......###", ".....###.", "..#.###..", ".####....", "#####....", "###......"];
+const MOTOR: [&str; 7] = ["..#####..", "....#....", ".#######.", "##.#.#.##", "##.#.#.##", ".#######.", ".#.....#."];
+const SPRING: [&str; 7] = ["#######", ".##....", "...###.", ".##....", "...###.", ".##....", "#######"];
 const TYRE: [&str; 7] = [".#####.", "#######", "##...##", "##.#.##", "##...##", "#######", ".#####."];
 const LOUD: [&str; 7] = ["...#..#.", "..##...#", "####.#.#", "####.#.#", "####.#.#", "..##...#", "...#..#."];
 const MUTE: [&str; 7] = ["...#....", "..##....", "####.#.#", "####..#.", "####.#.#", "..##....", "...#...."];
+
+fn icon(slot: Slot) -> &'static [&'static str; 7] {
+    match slot {
+        Slot::Car => &CAR,
+        Slot::Tyre => &TYRE,
+        Slot::Paint => &BRUSH,
+        Slot::Engine => &MOTOR,
+        Slot::Springs => &SPRING,
+    }
+}
 
 impl Sign {
     /// Paint it if it says something new. `over`: the button the mouse is on.
@@ -91,7 +103,7 @@ impl Sign {
         if says.coins > 0 {
             wide += 8 + text_width(&says.coins.to_string(), 1) + 6;
         }
-        wide += if says.cars { 16 } else { 0 } + if says.tyres { 12 } else { 0 } + if says.mute.is_some() { 13 } else { 0 } + 11;
+        wide += says.parts.iter().map(|p| icon(p.0)[0].len() as i32 + 5).sum::<i32>() + if says.mute.is_some() { 13 } else { 0 } + 11;
         let mut cv = Canvas::new(wide, TALL);
         // two posts, two boards
         for x in [7, wide - 11] {
@@ -137,15 +149,13 @@ impl Sign {
             x += 8 + text_width(&says.coins.to_string(), 1) + 6;
         }
         let ink = |b: Button| if over == Some(b) { 0xffffff } else { mix(INK, WOOD[1], 0.12) };
-        if says.cars {
-            picture(&mut cv, x, y, &CAR, ink(Button::Car));
-            self.buttons.push((Button::Car, x - 2, x + 13));
-            x += 16;
-        }
-        if says.tyres {
-            picture(&mut cv, x, y, &TYRE, ink(Button::Tyre));
-            self.buttons.push((Button::Tyre, x - 2, x + 9));
-            x += 12;
+        for &(slot, on) in &says.parts {
+            let (rows, b) = (icon(slot), Button::Part(slot));
+            let wide = rows[0].len() as i32;
+            // (switched off: only faintly there)
+            picture(&mut cv, x, y, rows, if on || over == Some(b) { ink(b) } else { mix(INK, WOOD[1], 0.72) });
+            self.buttons.push((b, x - 2, x + wide + 2));
+            x += wide + 5;
         }
         if let Some(mute) = says.mute {
             picture(&mut cv, x, y, if mute { &MUTE } else { &LOUD }, ink(Button::Sound));

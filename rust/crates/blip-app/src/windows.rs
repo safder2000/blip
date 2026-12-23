@@ -1695,6 +1695,17 @@ fn pill_caption(id: &str) -> &'static str {
     if id == "energy" { "+40 Energy right away" } else { "Use while it sleeps: naps go 3x faster" }
 }
 
+/// A vehicle, tyre, paint or part as it looks in the game. (Painted once, kept small.)
+fn part_picture(id: &str) -> blip_pet::sprites::Sprite {
+    type All = std::collections::HashMap<&'static str, blip_pet::sprites::Sprite>;
+    static ALL: std::sync::OnceLock<All> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let cells = |cv: &blip_ui::Canvas| cv.px.iter().enumerate().filter(|(_, c)| **c != 0).map(|(i, c)| ((i as i32 % cv.w, i as i32 / cv.w), c & 0xff_ffff)).collect();
+        crate::vehicles::garage::pictures().iter().map(|(id, cv)| (*id, cells(cv))).collect()
+    });
+    all.get(id).cloned().unwrap_or_default()
+}
+
 /// What a shop tile shows on its shelf.
 enum Shelf<'a> {
     Sprite(blip_pet::sprites::Sprite, f32),
@@ -1873,6 +1884,29 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, err: &mut String) {
                 }
             }
         });
+
+        // what there is for a game you have (`blip_core::parts`), by kind and the cheapest first
+        for g in blip_core::games::GAMES.iter().filter(|g| app.pet.owns(g.id)) {
+            use blip_core::parts::{self, Slot};
+            let mut all: Vec<_> = parts::of(g.id).collect();
+            if all.is_empty() {
+                continue;
+            }
+            all.sort_by_key(|p| ([Slot::Car, Slot::Tyre, Slot::Engine, Slot::Springs, Slot::Paint].iter().position(|s| *s == p.slot), p.price));
+            gui::section(ui, t, &format!("For {}", coins::item(g.id).map_or("", |i| i.name)));
+            grid(ui, &mut |ui| {
+                for p in &all {
+                    let btn = if app.pet.owns(p.id) {
+                        B { label: "Yours", price: None, primary: false, enabled: false }
+                    } else {
+                        B { label: "", price: Some(p.price), primary: true, enabled: wallet >= p.price }
+                    };
+                    if shop_tile(ui, t, p.id, p.name, p.about, "It's on the next time you drive.", Shelf::Sprite(part_picture(p.id), 1.7), None, &[btn]).is_some() {
+                        act = Some(("buy".into(), p.id.into()));
+                    }
+                }
+            });
+        }
 
         // tools: the pickaxe (one upgrade at a time) and pills
         gui::section(ui, t, "Tools");

@@ -10,6 +10,7 @@ pub mod cry;
 pub mod food;
 pub mod games;
 pub mod notes;
+pub mod parts;
 pub mod pet;
 pub mod store;
 pub mod timers;

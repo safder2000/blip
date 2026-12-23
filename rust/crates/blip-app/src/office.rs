@@ -82,7 +82,7 @@ fn profile(app: &App) -> Map<String, Value> {
     // what the pet wears and owns, so buddies see it (never any counts of coins or time)
     if app.coins_on() && app.cfg.v.get("share_things").and_then(Value::as_bool).unwrap_or(true) {
         m.insert("wear".into(), json!(app.pet.wearing()));
-        m.insert("owned".into(), json!(app.pet.owned()));
+        m.insert("owned".into(), json!(app.pet.owned_shown()));
         m.insert("pick".into(), json!(app.pet.pick()));
         m.insert("finds".into(), json!(app.pet.finds().len()));
         for g in blip_core::games::GAMES.iter().filter(|g| app.pet.best(g.id) > 0) {

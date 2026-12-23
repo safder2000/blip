@@ -3,7 +3,7 @@
 //! going to come down, lets go when the nose gets too high, and that's about it: no better than
 //! somebody who has played for five minutes.
 
-use super::cars::CARS;
+use super::cars::{Setup, CARS};
 use super::sim::{tuck, Sim, CATCH, GRAVITY, STEP};
 use super::track::{Leg, Track, LEG};
 
@@ -88,8 +88,9 @@ pub struct Drive {
 
 /// Drive a track from its start to its end. After tipping over it goes on from a bit back, like
 /// everybody; `lives` is how often that may happen.
-pub fn drive(t: &Track, car: usize, tyre: usize, style: Style, limit: f64, lives: u32) -> Drive {
-    let mut s = Sim::new(car, tyre, t.start() + 34.0, t);
+pub fn drive(t: &Track, on: impl Into<Setup>, style: Style, limit: f64, lives: u32) -> Drive {
+    let on = on.into();
+    let mut s = Sim::new(on, t.start() + 34.0, t);
     let mut d = Drive { x: s.x, time: 0.0, tipped: 0, top: 0.0, fastest: 0.0, air: 0.0, done: false };
     let mut pedal = false;
     let mut n = 0u32;
@@ -110,7 +111,7 @@ pub fn drive(t: &Track, car: usize, tyre: usize, style: Style, limit: f64, lives
             if d.tipped > lives {
                 return d;
             }
-            s = Sim::new(car, tyre, back(t, s.x), t);
+            s = Sim::new(on, back(t, s.x), t);
         }
         if s.x > t.end() - 30.0 {
             d.done = true;
@@ -141,7 +142,7 @@ pub fn past(t: &Track, x: f64) -> f64 {
 pub fn passable(l: &Leg) -> bool {
     let t = Track::new(0, vec![l.clone()]);
     (0..CARS.len()).all(|c| {
-        let d = drive(&t, c, 0, Style::Careful, 45.0, 0);
+        let d = drive(&t, (c, 0), Style::Careful, 45.0, 0);
         d.done && d.top <= super::track::TOP
     })
 }
@@ -181,7 +182,7 @@ mod tests {
                     let (mut done, mut tipped, mut time, mut fast, mut air, mut top) = (0, 0, 0.0, 0.0f64, 0.0f64, 0.0f64);
                     for seed in 0..8 {
                         let l = Leg::of(seed, 3, 0, Biome::River, *d, Some(*kind));
-                        let r = drive(&Track::new(0, vec![l]), c, 0, style, 60.0, 9);
+                        let r = drive(&Track::new(0, vec![l]), (c, 0), style, 60.0, 9);
                         done += r.done as u32;
                         tipped += r.tipped;
                         time += r.time / 8.0;
@@ -226,7 +227,7 @@ mod tests {
                 for from in [0, 10, 40, 150] {
                     let (mut done, mut tipped, mut time, mut top) = (0, 0, 0.0, 0.0f64);
                     for k in 0..16u32 {
-                        let r = drive(&Track::new(0, vec![stretch(k as u64 / 4, from + k % 4)]), c, i, style, 60.0, 9);
+                        let r = drive(&Track::new(0, vec![stretch(k as u64 / 4, from + k % 4)]), (c, i), style, 60.0, 9);
                         done += r.done as u32;
                         tipped += r.tipped;
                         time += r.time / 16.0;
@@ -265,7 +266,7 @@ mod tests {
             for c in 0..CARS.len() {
                 for y in 0..TYRES.len() {
                     // (people tip over now and then, and try again)
-                    let d = drive(&t, c, y, Style::Careful, 60.0, 6);
+                    let d = drive(&t, (c, y), Style::Careful, 60.0, 6);
                     top = top.max(d.top);
                     if !d.done {
                         lost.push((c, y, ((d.x - l.x0) / LEG * 150.0) as i32));

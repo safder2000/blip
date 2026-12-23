@@ -4,14 +4,14 @@
 
 use std::f64::consts::TAU;
 
+use blip_core::parts::{self, Part, Slot};
 use blip_pet::sprites::{Sprite, GH};
 use blip_ui::Canvas;
 
-use super::art::edge;
-use super::cars::CARS;
-use super::games::fx::mix;
-use super::sim::Sim;
+use super::cars::{fitted, Setup, TYRES};
 
+/// The dark edge round everything, so it shows on a white page as well as on a black one.
+pub const EDGE: u32 = 0x16241c;
 /// pixels of a layer a unit
 const FINE: f64 = 6.0;
 /// a layer reaches this far from the vehicle's middle, in units
@@ -40,7 +40,7 @@ impl Layer {
             for i in to(x0)..to(x1) {
                 let (x, y) = ((i as f64 + 0.5) / FINE - REACH, REACH - (j as f64 + 0.5) / FINE);
                 if inside(x, y) {
-                    self.px[(j * self.n + i) as usize] = 0xff00_0000 | c;
+                    self.px[(j * self.n + i) as usize] = if c >> 24 == 0 { 0xff00_0000 | c } else { c };
                 }
             }
         }
@@ -87,9 +87,40 @@ impl Layer {
     }
 }
 
+/// How a vehicle stands or flies just now. Places are measured from its middle, y up.
+#[derive(Clone, Copy, Debug)]
+pub struct Stance {
+    pub on: Setup,
+    pub a: f64,
+    pub hubs: [(f64, f64); 2],
+    pub turns: [f64; 2],
+}
+
+impl Stance {
+    /// Standing on level ground.
+    pub fn still(on: Setup) -> Stance {
+        let c = fitted(on);
+        let hub = |i: usize| (c.axles[i].0, c.axles[i].1 - (c.travel - c.sag));
+        Stance { on, a: 0.0, hubs: [hub(0), hub(1)], turns: [0.3, 1.1] }
+    }
+
+    fn at(&self, p: (f64, f64)) -> (f64, f64) {
+        let (s, c) = self.a.sin_cos();
+        (p.0 * c - p.1 * s, p.0 * s + p.1 * c)
+    }
+
+    fn radius(&self, i: usize) -> f64 {
+        fitted(self.on).r[i] * TYRES[self.on.tyre].size
+    }
+}
+
 struct Look {
     behind: Layer,
     front: Layer,
+    /// what the big engine puts on top of all that
+    big: Layer,
+    /// where the soft springs show: from the body to the wheel
+    coils: [(f64, f64); 2],
     /// the bars from the body to each wheel: where they start, their colour and how thick
     bars: &'static [(usize, f64, f64, u32, f64)],
     hub: [u32; 2],
@@ -152,14 +183,14 @@ impl Garage {
     /// Paint it with its middle at (cx, cy) of `cv`. `lean`: how far the pet leans over (radians)
     /// and bobs up; without `pet` nobody's in it. `glow` 0..1 lightens it.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, cv: &mut Canvas, s: &Sim, cx: f64, cy: f64, lean: f64, bob: f64, pet: bool, glow: f64) {
+    pub fn draw(&mut self, cv: &mut Canvas, s: &Stance, cx: f64, cy: f64, lean: f64, bob: f64, pet: bool, glow: f64) {
         let (n, half) = (self.tmp.w, self.tmp.w as f64 / 2.0);
         let mut tmp = std::mem::replace(&mut self.tmp, Canvas::new(1, 1));
         tmp.clear();
         let (ox, oy) = ((cx - half).round(), (cy - half).round());
         let (sn, cs) = s.a.sin_cos();
-        let look = &self.looks[s.car];
-        let car = &CARS[s.car];
+        let look = &self.looks[s.on.car];
+        let car = fitted(s.on);
         let (ls, lc) = lean.sin_cos();
         let seat = (car.seat.0, car.seat.1 + bob);
         let pet_at = |u: f64, v: f64| {
@@ -171,12 +202,16 @@ impl Garage {
             // where on the vehicle is this?
             let (dx, dy) = (x + ox - cx, cy - (y + oy));
             let (u, v) = (dx * cs + dy * sn, dy * cs - dx * sn);
-            let c = look.front.at(u, v);
+            let c = if s.on.engine { look.big.at(u, v) } else { 0 };
             if c != 0 {
                 return c;
             }
+            let c = look.front.at(u, v);
+            if c != 0 {
+                return paint(s.on.paint, c, u, v);
+            }
             let c = if pet { pet_at(u, v) } else { 0 };
-            if c != 0 { c } else { look.behind.at(u, v) }
+            if c != 0 { c } else { paint(s.on.paint, look.behind.at(u, v), u, v) }
         };
         for y in 0..n {
             for x in 0..n {
@@ -190,19 +225,24 @@ impl Garage {
                 }
             }
         }
-        let to = |p: (f64, f64)| (p.0 - s.x + cx - ox, s.y - p.1 + cy - oy);
+        let to = |p: (f64, f64)| (p.0 + cx - ox, cy - p.1 - oy);
         for &(i, x, y, c, thick) in look.bars {
-            line(&mut tmp, to(s.at((x, y))), to(s.hub(i)), c, thick);
+            line(&mut tmp, to(s.at((x, y))), to(s.hubs[i]), c, thick);
+        }
+        if s.on.springs {
+            for i in 0..2 {
+                coil(&mut tmp, to(s.at(look.coils[i])), to(s.hubs[i]));
+            }
         }
         for i in 0..2 {
-            let (hx, hy) = to(s.hub(i));
-            let (r, turn) = (s.radius(i), s.wheels[i].turn);
+            let (hx, hy) = to(s.hubs[i]);
+            let (r, turn) = (s.radius(i), s.turns[i]);
             let k = r as i32 + 3;
             for y in (hy as i32 - k).max(0)..(hy as i32 + k + 1).min(n) {
                 for x in (hx as i32 - k).max(0)..(hx as i32 + k + 1).min(n) {
                     let (dx, dy) = (x as f64 + 0.5 - hx, y as f64 + 0.5 - hy);
                     let d = dx.hypot(dy);
-                    if let Some(c) = wheel(s.tyre, look.hub, r, d / r, dy.atan2(dx) - turn, (-dy - dx * 0.5) / (d + 0.01)) {
+                    if let Some(c) = wheel(s.on.tyre, look.hub, r, d / r, dy.atan2(dx) - turn, (-dy - dx * 0.5) / (d + 0.01)) {
                         tmp.px[(y * n + x) as usize] = 0xff00_0000 | c;
                     }
                 }
@@ -236,6 +276,94 @@ pub fn tyre(cv: &mut Canvas, kind: usize, cx: f64, cy: f64, r: f64, turn: f64) {
     blit(cv, &own, cx.round() as i32 - k, cy.round() as i32 - k);
 }
 
+/// The picture of every part there is to buy, as it looks in the game, each cut to its own size (none
+/// is wider than 60 or higher than 44): what the shop shows. Takes a moment: make them once.
+pub fn pictures() -> Vec<(&'static str, Canvas)> {
+    let mut g = Garage::new();
+    let mut vehicle = |on: Setup| {
+        let mut cv = Canvas::new(92, 92);
+        g.draw(&mut cv, &Stance::still(on), 46.0, 46.0, 0.0, 0.0, false, 0.0);
+        cut(&cv)
+    };
+    let one = |p: &'static Part| {
+        let n = p.n as usize;
+        let cv = match p.slot {
+            Slot::Car => vehicle((n, 0).into()),
+            Slot::Paint => vehicle(Setup { paint: n, ..Setup::default() }),
+            Slot::Tyre => {
+                let mut cv = Canvas::new(44, 44);
+                tyre(&mut cv, n, 22.0, 22.0, 13.0 * TYRES[n].size.sqrt(), 0.3);
+                cut(&cv)
+            }
+            Slot::Engine => small(&motor()),
+            Slot::Springs => small(&spring()),
+        };
+        (p.id, cv)
+    };
+    parts::of("jungle").map(one).collect()
+}
+
+/// Without the empty rows and columns around it.
+fn cut(cv: &Canvas) -> Canvas {
+    let on = |x: i32, y: i32| cv.px[(y * cv.w + x) as usize] != 0;
+    let (xs, ys): (Vec<i32>, Vec<i32>) = (0..cv.w * cv.h).map(|i| (i % cv.w, i / cv.w)).filter(|p| on(p.0, p.1)).unzip();
+    let (Some(x0), Some(x1), Some(y0), Some(y1)) = (xs.iter().min(), xs.iter().max(), ys.iter().min(), ys.iter().max()) else { return Canvas::new(1, 1) };
+    let mut own = Canvas::new(x1 - x0 + 1, y1 - y0 + 1);
+    blit(&mut own, cv, -x0, -y0);
+    own
+}
+
+/// A part that's only a layer, in the game's pixels.
+fn small(l: &Layer) -> Canvas {
+    let n = 2 * REACH as i32;
+    let mut cv = Canvas::new(n, n);
+    for i in 0..n * n {
+        cv.px[i as usize] = l.at((i % n) as f64 + 0.5 - REACH, REACH - 0.5 - (i / n) as f64);
+    }
+    edge(&mut cv);
+    cut(&cv)
+}
+
+/// The big engine by itself.
+fn motor() -> Layer {
+    let mut g = Layer::new();
+    // the block and its feet, the cylinder head, the fan
+    g.block(-11.0, -11.0, 11.0, 3.0, STEEL[2]);
+    g.block(-11.0, 0.0, 11.0, 3.0, STEEL[1]);
+    for i in 0..4 {
+        g.block(-9.0 + 5.0 * i as f64, -8.0, -6.0 + 5.0 * i as f64, -2.0, STEEL[1]);
+        g.block(-9.0 + 5.0 * i as f64, -3.0, -6.0 + 5.0 * i as f64, -2.0, STEEL[0]);
+    }
+    g.block(-13.0, -13.0, 13.0, -11.0, TRIM);
+    g.block(-12.0, 3.0, 12.0, 7.0, 0xc93a2c);
+    g.block(-12.0, 6.0, 12.0, 7.0, 0xf07a62);
+    g.disc(14.0, -4.0, 5.0, TRIM);
+    g.disc(14.0, -4.0, 2.4, STEEL[0]);
+    // out of the back, and in at the top
+    for i in 0..3 {
+        g.tube(&[(-11.0, 1.0 - 3.5 * i as f64), (-16.0, -0.5 - 3.5 * i as f64), (-19.0, -5.0 - 2.0 * i as f64)], 2.2, STEEL[i % 2]);
+    }
+    scoop(&mut g, 0.0, 7.4);
+    g
+}
+
+/// A soft spring by itself.
+fn spring() -> Layer {
+    let mut g = Layer::new();
+    g.block(-1.5, -14.0, 1.5, 14.0, STEEL[1]);
+    g.block(-0.5, -14.0, 0.5, 14.0, STEEL[0]);
+    for i in 0..5 {
+        let y = -9.0 + 4.4 * i as f64;
+        g.tube(&[(-6.5, y - 1.2), (6.5, y + 1.2)], 2.6, 0xe2473a);
+        g.tube(&[(-5.5, y - 0.5), (6.0, y + 1.7)], 0.9, 0xff9a84);
+    }
+    g.block(-7.5, 11.5, 7.5, 14.0, TRIM);
+    g.block(-7.5, -14.0, 7.5, -11.5, TRIM);
+    g.disc(0.0, 16.0, 2.6, STEEL[0]);
+    g.disc(0.0, -16.0, 2.6, STEEL[0]);
+    g
+}
+
 /// Copy the solid pixels of `from` with its corner at (x, y).
 pub fn blit(cv: &mut Canvas, from: &Canvas, x: i32, y: i32) {
     let (x0, x1) = (0.max(-x), from.w.min(cv.w - x));
@@ -263,13 +391,87 @@ fn line(cv: &mut Canvas, a: (f64, f64), b: (f64, f64), c: u32, thick: f64) {
     }
 }
 
+/// A spring, bright red.
+fn coil(cv: &mut Canvas, a: (f64, f64), b: (f64, f64)) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let n = dx.hypot(dy).ceil().max(1.0) as i32;
+    for i in 0..=n {
+        let k = i as f64 / n as f64;
+        let (x, y) = ((a.0 + dx * k).round() as i32, (a.1 + dy * k).round() as i32);
+        cv.rect(x - 2, y, x + 2, y + 1, if i % 2 == 0 { 0xff6a55 } else { 0x8f2018 });
+    }
+}
+
+/// Something between two colours.
+pub fn mix(a: u32, b: u32, t: f64) -> u32 {
+    let ch = |s: u32| ((a >> s & 255) as f64 * (1.0 - t) + (b >> s & 255) as f64 * t).round() as u32;
+    ch(16) << 16 | ch(8) << 8 | ch(0)
+}
+
+// ------------------------------------------------ paint
+/// What can be painted over carries a mark where the others have 255: dark, middle, light, and what's
+/// only on the paint it comes with.
+const DARK: u32 = 1 << 24;
+const MID: u32 = 2 << 24;
+const LIGHT: u32 = 3 << 24;
+const OWN: u32 = 4 << 24;
+
+fn paint(which: usize, c: u32, x: f64, y: f64) -> u32 {
+    let (mark, own) = (c >> 24, c & 0xff_ffff);
+    if mark == 0 || mark == 255 {
+        return c;
+    }
+    let shade = |light: u32, mid: u32, dark: u32| match mark << 24 {
+        LIGHT => light,
+        DARK => dark,
+        _ => mid,
+    };
+    let c = match which {
+        1 => shade(0xa6e36a, 0x57ad42, 0x2f6d31),
+        2 => shade(0xb4ecff, 0x4bb0e6, 0x2a6fae),
+        3 => {
+            // (stripes that lean and swell)
+            let k = (x * 0.19 + (y * 0.5).sin() * 0.16 + y * 0.03).rem_euclid(1.0);
+            if k < 0.45 { shade(0x4a4a50, 0x2c2c31, 0x1c1c20) } else { shade(0xffffff, 0xf1eee4, 0xb9b3a6) }
+        }
+        4 => {
+            let row = (y / 4.6).round();
+            let col = ((x + row * 3.4) / 6.8).round();
+            let dot = (x + row * 3.4 - col * 6.8).hypot(y - row * 4.6) < 1.75;
+            if dot { 0x26201f } else { shade(0xff7a63, 0xdf3527, 0x931d1c) }
+        }
+        5 => {
+            // (stripes from the top, thinner on the way down)
+            let k = (x * 0.17 + (y * 0.45).sin() * 0.1).rem_euclid(1.0);
+            let wide = (0.26 + 0.035 * y).clamp(0.08, 0.5);
+            if k < wide { 0x2b211c } else { shade(0xffc45e, 0xf38a22, 0xf6e6c8) }
+        }
+        6 => {
+            // red in front, a yellow band, blue behind, like its wings
+            let at = x - y * 0.7;
+            if at > 1.0 { shade(0xff7a5e, 0xe0302a, 0x991c26) } else if at > -6.0 { shade(0xffee8c, 0xffc928, 0xd08a16) } else { shade(0x6cc4ff, 0x2374dc, 0x1a4596) }
+        }
+        _ => own,
+    };
+    0xff00_0000 | c
+}
+
+// ------------------------------------------------ the vehicles
 const TRIM: u32 = 0x2b2d29;
 const STEEL: [u32; 3] = [0xc6cbc6, 0x8d938f, 0x5b615e];
 const LAMP: u32 = 0xfff2b8;
 
+/// Where the big engine breathes in, standing on (x, y).
+fn scoop(g: &mut Layer, x: f64, y: f64) {
+    g.shape(&[(x - 5.0, y - 0.6), (x - 3.4, y + 3.4), (x + 3.2, y + 4.4), (x + 4.2, y - 0.6)], STEEL[1]);
+    g.shape(&[(x - 4.0, y + 2.0), (x - 3.4, y + 3.4), (x + 3.2, y + 4.4), (x + 3.5, y + 2.8)], STEEL[0]);
+    g.block(x + 2.0, y + 0.6, x + 4.0, y + 3.0, 0x1d2022);
+    g.block(x - 3.0, y + 0.4, x + 1.0, y + 1.3, 0xe2473a);
+}
+
 fn jeep() -> Look {
     let (mut b, mut f) = (Layer::new(), Layer::new());
-    let (light, mid, dark) = (0xffd257, 0xe0a22c, 0xa86f1c);
+    let (light, mid, dark) = (LIGHT | 0xffd257, MID | 0xe0a22c, DARK | 0xa86f1c);
     // the spare wheel and a can on the back, the bar over the pet's head, the steering wheel
     b.disc(-22.0, 3.5, 5.2, 0x33332f);
     b.disc(-22.0, 3.5, 2.2, STEEL[1]);
@@ -297,12 +499,16 @@ fn jeep() -> Look {
     f.block(-22.0, 2.0, -20.6, 4.4, 0xe2473a);
     f.tube(&[(8.0, 6.0), (6.4, 15.5)], 1.5, TRIM);
     f.tube(&[(8.8, 7.0), (7.4, 14.6)], 0.7, 0xbfe6ea);
-    Look { behind: b, front: f, bars: &[], hub: [STEEL[0], STEEL[2]] }
+    // (big engine: a scoop on the bonnet, a second, wider pipe)
+    let mut g = Layer::new();
+    scoop(&mut g, 12.5, 5.6);
+    g.tube(&[(-14.0, -5.0), (-24.5, -4.6)], 2.6, STEEL[0]);
+    Look { behind: b, front: f, big: g, coils: [(-13.0, 3.4), (13.5, 3.4)], bars: &[], hub: [STEEL[0], STEEL[2]] }
 }
 
 fn buggy() -> Look {
     let (mut b, mut f) = (Layer::new(), Layer::new());
-    let (light, mid, dark) = (0xff8a5c, 0xe5482f, 0xa32c22);
+    let (light, mid, dark) = (LIGHT | 0xff8a5c, MID | 0xe5482f, DARK | 0xa32c22);
     // the engine behind the seat, its two pipes
     b.block(-18.5, -1.0, -11.5, 5.0, STEEL[2]);
     for i in 0..4 {
@@ -323,12 +529,15 @@ fn buggy() -> Look {
     f.disc(5.0, 16.4, 1.6, LAMP);
     f.disc(1.0, 16.8, 1.6, LAMP);
     f.tube(&[(16.0, -3.0), (22.5, -2.0)], 1.4, STEEL[1]);
-    Look { behind: b, front: f, bars: &[(0, -6.0, -2.5, 0x4c4f54, 2.0), (1, 9.0, -2.0, 0x4c4f54, 1.6), (0, -13.0, 3.0, 0xffd257, 1.4), (1, 12.0, 2.0, 0xffd257, 1.4)], hub: [0xffd257, 0x8a5f16] }
+    let mut g = Layer::new();
+    scoop(&mut g, -14.5, 5.4);
+    g.tube(&[(-13.0, 2.0), (-18.0, 4.0), (-23.0, 4.6)], 2.4, STEEL[0]);
+    Look { behind: b, front: f, big: g, coils: [(-12.0, 3.4), (13.0, 2.6)], bars: &[(0, -6.0, -2.5, 0x4c4f54, 2.0), (1, 9.0, -2.0, 0x4c4f54, 1.6), (0, -13.0, 3.0, 0xffd257, 1.4), (1, 12.0, 2.0, 0xffd257, 1.4)], hub: [0xffd257, 0x8a5f16] }
 }
 
 fn monster() -> Look {
     let (mut b, mut f) = (Layer::new(), Layer::new());
-    let (light, mid, dark) = (0x6fe0cf, 0x24a49a, 0x14696c);
+    let (light, mid, dark) = (LIGHT | 0x6fe0cf, MID | 0x24a49a, DARK | 0x14696c);
     b.tube(&[(-11.0, 7.0), (-11.0, 20.0), (-7.0, 20.0)], 1.8, TRIM);
     b.disc(-10.0, 21.4, 1.6, LAMP);
     b.disc(-6.4, 21.4, 1.6, LAMP);
@@ -340,7 +549,7 @@ fn monster() -> Look {
     f.shape_where(&side, dark, |_, y| y < 2.6);
     f.shape_where(&side, light, |x, y| y > if x < -11.0 { 7.4 } else if x < 7.5 { 5.5 } else { 8.8 - (x - 8.5) * 0.09 });
     // a zigzag down its side
-    f.tube(&[(-21.0, 4.0), (-14.0, 5.6), (-9.0, 3.6), (-2.0, 5.0), (3.0, 3.4), (10.0, 5.4), (20.0, 4.2)], 1.1, 0xffd257);
+    f.tube(&[(-21.0, 4.0), (-14.0, 5.6), (-9.0, 3.6), (-2.0, 5.0), (3.0, 3.4), (10.0, 5.4), (20.0, 4.2)], 1.1, OWN | 0xffd257);
     f.block(-9.4, 2.0, -8.6, 6.6, dark);
     f.block(6.0, 2.0, 6.8, 6.6, dark);
     f.block(-19.0, -1.4, 19.0, 1.2, TRIM);
@@ -352,9 +561,14 @@ fn monster() -> Look {
     f.block(-23.6, 5.0, -22.0, 7.6, 0xe2473a);
     f.tube(&[(9.5, 9.6), (7.8, 18.6)], 1.6, TRIM);
     f.tube(&[(10.4, 10.8), (9.0, 17.6)], 0.7, 0xbfe6ea);
+    let mut g = Layer::new();
+    scoop(&mut g, 14.5, 9.2);
+    g.tube(&[(-17.0, 8.0), (-17.0, 18.0)], 2.2, STEEL[0]);
     Look {
         behind: b,
         front: f,
+        big: g,
+        coils: [(-15.5, 4.6), (16.0, 4.6)],
         bars: &[(0, -6.0, -2.0, STEEL[1], 2.2), (1, 6.0, -2.0, STEEL[1], 2.2), (0, -15.0, 1.5, 0xffd257, 2.0), (1, 15.5, 1.5, 0xffd257, 2.0)],
         hub: [0xe8ece6, 0x35706f],
     }
@@ -362,7 +576,7 @@ fn monster() -> Look {
 
 fn bike() -> Look {
     let (mut b, mut f) = (Layer::new(), Layer::new());
-    let (light, mid, dark) = (0xff6f7d, 0xd32f4a, 0x8c1d38);
+    let (light, mid, dark) = (LIGHT | 0xff6f7d, MID | 0xd32f4a, DARK | 0x8c1d38);
     b.tube(&[(7.5, 7.0), (4.0, 11.5)], 1.3, TRIM);
     b.tube(&[(-4.0, 2.0), (2.0, -5.0), (8.0, 5.0), (-4.0, 2.0)], 1.5, 0x3a3c40);
     // the engine and its long pipe
@@ -387,21 +601,45 @@ fn bike() -> Look {
     f.disc(11.2, 6.2, 1.5, LAMP);
     f.tube(&[(6.5, 3.6), (12.5, 2.8), (17.5, 1.0)], 1.5, mid);
     f.tube(&[(7.5, 7.6), (4.4, 11.6), (2.4, 11.8)], 1.3, TRIM);
-    Look { behind: b, front: f, bars: &[(0, -1.0, -3.0, STEEL[1], 1.8), (1, 8.6, 5.0, STEEL[0], 1.8), (0, -7.0, 2.6, 0xffd257, 1.4)], hub: [STEEL[0], STEEL[2]] }
+    let mut g = Layer::new();
+    g.tube(&[(3.0, -3.2), (-5.0, -2.2), (-18.5, 1.6)], 2.6, STEEL[0]);
+    g.tube(&[(-11.0, -0.4), (-18.5, 1.8)], 0.9, 0xe2473a);
+    g.disc(0.6, -2.6, 3.2, 0xe2473a);
+    g.disc(0.6, -2.6, 1.5, STEEL[0]);
+    Look { behind: b, front: f, big: g, coils: [(-8.0, 3.0), (9.4, 6.0)], bars: &[(0, -1.0, -3.0, STEEL[1], 1.8), (1, 8.6, 5.0, STEEL[0], 1.8), (0, -7.0, 2.6, 0xffd257, 1.4)], hub: [STEEL[0], STEEL[2]] }
+}
+
+/// A dark edge round everything in the picture.
+pub fn edge(cv: &mut Canvas) {
+    let from = cv.px.clone();
+    let (w, h) = (cv.w, cv.h);
+    let on = |x: i32, y: i32| x >= 0 && y >= 0 && x < w && y < h && from[(y * w + x) as usize] >> 24 == 255;
+    for y in 0..h {
+        for x in 0..w {
+            if !on(x, y) && (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) {
+                cv.px[(y * w + x) as usize] = 0xff00_0000 | EDGE;
+            }
+        }
+    }
 }
 
 /// (the lists have to match)
 #[cfg(test)]
 mod tests {
-    use super::super::cars::TYRES;
     use super::*;
 
     #[test]
     fn there_is_a_picture_of_everything() {
         let g = Garage::new();
-        assert_eq!(g.looks.len(), CARS.len());
+        assert_eq!(g.looks.len(), super::super::cars::CARS.len());
         for (i, l) in g.looks.iter().enumerate() {
-            assert!(l.front.px.iter().any(|p| *p != 0), "{}", CARS[i].name);
+            assert!(l.front.px.iter().any(|p| *p != 0) && l.big.px.iter().any(|p| *p != 0), "{i}");
+        }
+        let all = pictures();
+        assert_eq!(all.len(), parts::of("jungle").count());
+        for (id, cv) in &all {
+            assert!(cv.w > 12 && cv.w <= 60 && cv.h > 12 && cv.h <= 44, "{id}: {}x{}", cv.w, cv.h);
+            assert_eq!(all.iter().filter(|o| o.1.px == cv.px).count(), 1, "{id} looks like something else");
         }
         for t in 0..TYRES.len() {
             assert!(wheel(t, [1, 2], 6.0, 0.8, 0.3, 0.0).is_some() && wheel(t, [1, 2], 6.0, 0.05, 0.3, 0.0).is_some());

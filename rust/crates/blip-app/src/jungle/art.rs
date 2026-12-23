@@ -10,8 +10,7 @@ use blip_ui::Canvas;
 use super::games::fx::mix;
 use super::track::Biome;
 
-/// The dark edge round everything, so it shows on a white page as well as on a black one.
-pub const EDGE: u32 = 0x16241c;
+pub use super::garage::{edge, EDGE};
 
 /// A jungle's colours. Three tones each, light to dark.
 #[derive(Clone, Copy)]
@@ -203,20 +202,6 @@ impl Brush {
     pub fn done(mut self) -> Canvas {
         edge(&mut self.cv);
         self.cv
-    }
-}
-
-/// A dark edge round everything in the picture.
-pub fn edge(cv: &mut Canvas) {
-    let from = cv.px.clone();
-    let (w, h) = (cv.w, cv.h);
-    let on = |x: i32, y: i32| x >= 0 && y >= 0 && x < w && y < h && from[(y * w + x) as usize] >> 24 == 255;
-    for y in 0..h {
-        for x in 0..w {
-            if !on(x, y) && (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) {
-                cv.px[(y * w + x) as usize] = 0xff00_0000 | EDGE;
-            }
-        }
     }
 }
 

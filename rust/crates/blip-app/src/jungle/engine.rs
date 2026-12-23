@@ -9,12 +9,17 @@
 
 use std::f32::consts::{PI, TAU};
 
-use super::cars::CARS;
+use super::cars::{fitted, Car, Setup, CARS};
 use super::games::sound::{How, Machine};
 
 /// What the game says: which vehicle, its revs a minute, the gas (0..1), how loud (0..1).
-pub fn how(car: usize, rpm: f64, gas: f64, level: f64) -> How {
-    [car as f32, rpm as f32, gas as f32, level as f32]
+pub fn how(on: Setup, rpm: f64, gas: f64, level: f64) -> How {
+    [(on.car + if on.engine { CARS.len() } else { 0 }) as f32, rpm as f32, gas as f32, level as f32]
+}
+
+/// The numbers of a vehicle, by what the sound calls it: the second lot has the big engine.
+fn numbers(car: usize) -> &'static Car {
+    fitted(Setup { engine: car >= CARS.len(), ..(car % CARS.len(), 0).into() })
 }
 
 struct Make {
@@ -198,7 +203,7 @@ impl Machine for Engine {
     fn set(&mut self, how: Option<How>) {
         self.off = how.is_none();
         if let Some(h) = how {
-            if h[2] < 0.3 && self.want[2] >= 0.3 && self.rpm > 0.55 * CARS[self.car.min(CARS.len() - 1)].red as f32 {
+            if h[2] < 0.3 && self.want[2] >= 0.3 && self.rpm > 0.55 * numbers(self.car).red as f32 {
                 self.crackle = 1.0;
             }
             self.want = h;
@@ -215,19 +220,21 @@ impl Machine for Engine {
             *self = Engine { want: self.want, off: self.off, ..Engine::new(rate) };
         }
         let near = |secs: f32| 1.0 - (-1.0 / (secs * rate)).exp();
-        let car = (self.want[0] as usize).min(CARS.len() - 1);
+        let car = (self.want[0] as usize).min(2 * CARS.len() - 1);
         // another vehicle: this one goes quiet first, then the new one starts
         let other = car != self.car;
         if other && self.level < 0.002 {
             let new = Engine::new(rate);
-            *self = Engine { car, want: self.want, off: self.off, noise: self.noise, rpm: CARS[car].idle as f32 * 0.5, ..new };
+            *self = Engine { car, want: self.want, off: self.off, noise: self.noise, rpm: numbers(car).idle as f32 * 0.5, ..new };
         }
         let goal = if other || self.off { 0.0 } else { self.want[3] };
         self.level += (goal - self.level) * near(if other { 0.02 } else if self.off { 0.07 } else { 0.05 });
-        if self.car >= CARS.len() {
+        if self.car >= 2 * CARS.len() {
             return 0.0;
         }
-        let (m, c) = (&MAKES[self.car], &CARS[self.car]);
+        let (m, c) = (&MAKES[self.car % CARS.len()], numbers(self.car));
+        // (the big engine: a longer, wider pipe, more air)
+        let (deep, wide) = if self.car >= CARS.len() { (1.17, 1.1) } else { (1.0, 1.0) };
         let (idle, red) = (c.idle as f32, c.red as f32);
         self.fresh = (self.fresh - 1.0 / (0.55 * rate)).max(0.0);
         let flare = (self.fresh * PI).sin().max(0.0) * 0.9;
@@ -264,8 +271,8 @@ impl Machine for Engine {
         let gas = self.push.1 * (1.0 + hiss * (0.10 + 0.22 * work));
 
         // ---- out through the pipes
-        let x = self.header.next(gas, m.header * rate, 0.35, near(1.0 / (TAU * 5200.0)));
-        let x = self.pipe.next(x, m.pipe * rate, m.back, near(1.0 / (TAU * 2600.0)));
+        let x = self.header.next(gas, m.header * deep * rate, 0.35, near(1.0 / (TAU * 5200.0)));
+        let x = self.pipe.next(x, m.pipe * deep * rate, m.back, near(1.0 / (TAU * 2600.0)));
         // (nobody hears a standing push)
         self.rest.0 += (x - self.rest.0) * near(1.0 / (TAU * 38.0));
         let x = x - self.rest.0;
@@ -277,14 +284,14 @@ impl Machine for Engine {
         self.silencer.1 += (self.silencer.0 - self.silencer.1) * k;
         let mut y = self.silencer.1;
         for (hum, (hz, sharp, much)) in self.body.iter_mut().zip(m.body) {
-            y += hum.next(x, hz, sharp, rate) * much;
+            y += hum.next(x, hz / deep, sharp, rate) * much;
         }
         // ---- and in
         let air = self.intake.next(hiss * (0.3 + 0.7 * self.push.1.min(1.0)), 420.0 + 900.0 * revs, 1.6, rate);
-        y += air * m.intake * (0.15 + work) * (0.3 + revs);
+        y += air * m.intake * wide * wide * (0.15 + work) * (0.3 + revs);
 
         let loud = 0.6 + 0.4 * (0.7 * work + 0.3 * revs);
-        (y * m.level * loud * 1.3).tanh() * LOUD * self.level
+        (y * m.level * wide * loud * 1.3).tanh() * LOUD * self.level
     }
 }
 
@@ -297,10 +304,15 @@ mod tests {
 
     const RATE: usize = 48000;
 
+    /// The vehicles, and then all of them with the big engine.
+    fn on(car: usize) -> Setup {
+        Setup { engine: car >= CARS.len(), ..(car % CARS.len(), 0).into() }
+    }
+
     /// A drive, as it's heard: the vehicle stands, sets off, goes through its gears, rolls out.
-    fn drive(car: usize, secs: f64, flat: bool) -> (Vec<f32>, Vec<(f64, f64, usize)>) {
+    fn drive(on: impl Into<Setup>, secs: f64, flat: bool) -> (Vec<f32>, Vec<(f64, f64, usize)>) {
         let t = if flat { Track::new(1, vec![Leg::level(0), Leg::level(1), Leg::level(2)]) } else { Track::new(5, (0..4).map(|n| driver::stretch(5, n)).collect()) };
-        let mut s = Sim::new(car, 0, 60.0, &t);
+        let mut s = Sim::new(on, 60.0, &t);
         let mut e = Engine::new(RATE as f32);
         let (mut pcm, mut log) = (vec![], vec![]);
         let mut owed = 0.0;
@@ -313,7 +325,7 @@ mod tests {
                 s.step(&t, gas);
             }
             let (rpm, work) = s.heard();
-            e.set(Some(how(car, rpm, work, 1.0)));
+            e.set(Some(how(s.on, rpm, work, 1.0)));
             log.push((now, rpm, s.engine.gear));
             pcm.extend((0..RATE / 60).map(|_| e.next(RATE as f32)));
         }
@@ -326,9 +338,9 @@ mod tests {
 
     #[test]
     fn it_never_clicks_or_gets_too_loud() {
-        for car in 0..CARS.len() {
-            let (pcm, log) = drive(car, 12.0, true);
-            let name = CARS[car].name;
+        for car in 0..2 * CARS.len() {
+            let (pcm, log) = drive(on(car), 12.0, true);
+            let name = format!("{} {car}", CARS[car % CARS.len()].name);
             assert!(log.iter().any(|l| l.2 >= 2), "{name} never gets to third");
             assert!(pcm.iter().all(|x| x.is_finite() && x.abs() < 0.32), "{name}");
             // it starts from nothing, and no sample is far from the one before
@@ -345,14 +357,14 @@ mod tests {
     /// The note is the revs: up to the end of a gear, and lower in the next one.
     #[test]
     fn it_drops_with_every_gear() {
-        for car in 0..CARS.len() {
-            let (_, log) = drive(car, 12.0, true);
+        for car in 0..2 * CARS.len() {
+            let (_, log) = drive(on(car), 12.0, true);
             let up: Vec<usize> = (1..log.len()).filter(|i| log[*i].2 > log[i - 1].2).collect();
-            assert_eq!(up.len(), CARS[car].gears.len() - 1, "{} changes back and forth", CARS[car].name);
+            assert_eq!(up.len(), CARS[car % CARS.len()].gears.len() - 1, "{} changes back and forth", CARS[car % CARS.len()].name);
             for (n, i) in up.iter().enumerate() {
                 let end = up.get(n + 1).map_or((i + 40).min(log.len()), |j| (*j).min(i + 40));
                 let low = log[*i..end].iter().map(|l| l.1).fold(f64::MAX, f64::min);
-                assert!(low < 0.86 * log[i - 1].1, "{}: {} to {low} in gear {}", CARS[car].name, log[i - 1].1, log[*i].2);
+                assert!(low < 0.86 * log[i - 1].1, "{}: {} to {low} in gear {}", CARS[car % CARS.len()].name, log[i - 1].1, log[*i].2);
             }
         }
     }
@@ -361,15 +373,15 @@ mod tests {
     fn it_stops_softly_and_changes_vehicle_softly() {
         let mut e = Engine::new(RATE as f32);
         let mut pcm = vec![];
-        let mut on = |e: &mut Engine, h: Option<How>, secs: f64| {
+        let mut run = |e: &mut Engine, h: Option<How>, secs: f64| {
             e.set(h);
             pcm.extend((0..(secs * RATE as f64) as usize).map(|_| e.next(RATE as f32)));
             pcm.len()
         };
-        on(&mut e, Some(how(0, 3000.0, 1.0, 1.0)), 1.5);
-        on(&mut e, Some(how(2, 2000.0, 1.0, 1.0)), 1.5);
+        run(&mut e, Some(how(on(0), 3000.0, 1.0, 1.0)), 1.5);
+        run(&mut e, Some(how(on(2), 2000.0, 1.0, 1.0)), 1.5);
         assert_eq!(e.car, 2);
-        on(&mut e, None, 1.0);
+        run(&mut e, None, 1.0);
         assert!(e.over());
         assert!(pcm.windows(2).all(|w| (w[1] - w[0]).abs() < 0.08));
         assert!(pcm[pcm.len() - 1000..].iter().all(|x| x.abs() < 0.001));
@@ -378,7 +390,7 @@ mod tests {
     /// Through the same mixer as everything else, at Blip's volume.
     #[test]
     fn it_runs_in_the_mixer() {
-        let pcm = machine(Engine::start, &[(0.0, Some(how(0, 2500.0, 1.0, 1.0))), (1.0, None)], 2.0);
+        let pcm = machine(Engine::start, &[(0.0, Some(how(on(0), 2500.0, 1.0, 1.0))), (1.0, None)], 2.0);
         assert!(loud(&pcm[RATE / 2..RATE]) > 0.002 && pcm[RATE * 3 / 2..].iter().all(|x| x.abs() < 0.0005));
     }
 
@@ -389,13 +401,13 @@ mod tests {
     fn engine_wav() {
         let Some(dir) = std::env::var_os("BLIP_SHOT").map(std::path::PathBuf::from) else { return };
         std::thread::scope(|s| {
-            for (car, flat) in (0..CARS.len()).flat_map(|c| [(c, true), (c, false)]) {
+            for (car, flat) in (0..2 * CARS.len()).flat_map(|c| [(c, true), (c, false)]) {
                 let dir = &dir;
                 s.spawn(move || {
                     let t0 = std::time::Instant::now();
-                    let (pcm, log) = drive(car, if flat { 14.0 } else { 20.0 }, flat);
+                    let (pcm, log) = drive(on(car), if flat { 14.0 } else { 20.0 }, flat);
                     let took = t0.elapsed().as_secs_f64() / (pcm.len() as f64 / RATE as f64);
-                    let name = format!("engine-{}-{}", CARS[car].name.replace(' ', "-"), if flat { "flat" } else { "track" });
+                    let name = format!("engine-{}{}-{}", CARS[car % CARS.len()].name.replace(' ', "-"), if car >= CARS.len() { "-big" } else { "" }, if flat { "flat" } else { "track" });
                     let _ = std::fs::write(dir.join(format!("{name}.wav")), super::super::games::sound::wav(&pcm));
                     let _ = std::fs::write(dir.join(format!("{name}.txt")), log.iter().map(|l| format!("{:.3} {:.0} {}\n", l.0, l.1, l.2)).collect::<String>());
                     println!("{name}: takes {:.2}% of a processor", took * 100.0);

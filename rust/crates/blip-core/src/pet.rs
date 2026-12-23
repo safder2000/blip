@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 use crate::store::{read_json, write_json};
 use crate::coins::{self, Kind};
 use crate::food::{self, Taste};
-use crate::games;
+use crate::{games, parts};
 use crate::Rng;
 
 pub const HOUR: f64 = 3600.0;
@@ -927,12 +927,21 @@ impl Pet {
     pub fn pick(&self) -> u8 {
         self.bag_u64("pick").min(4) as u8
     }
-    /// Wearables owned (ids).
+    /// Everything bought to keep (ids): wearables, games, the basket, and parts for games.
     pub fn owned(&self) -> Vec<String> {
         self.bag("owned").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
     }
     pub fn owns(&self, id: &str) -> bool {
         self.bag("owned").and_then(Value::as_array).map_or(false, |a| a.iter().any(|o| o == id))
+    }
+    /// What buddies get to see of that: not the parts for games, they can't be swapped. (A Blip
+    /// reads only so many ids of a buddy's list: with these in it, hats could drop off its end.)
+    pub fn owned_shown(&self) -> Vec<String> {
+        self.owned().into_iter().filter(|i| parts::part(i).is_none()).collect()
+    }
+    /// The parts it has for a game (ids), as the game is told with `--have`.
+    pub fn parts(&self, game: &str) -> Vec<&'static str> {
+        parts::of(game).map(|p| p.id).filter(|i| self.owns(i)).collect()
     }
     fn set_owned(&mut self, v: Vec<String>) {
         self.set_bag("owned", json!(v));
@@ -970,6 +979,9 @@ impl Pet {
 
     /// Buy an item. Err = why not (shown in the shop).
     pub fn buy(&mut self, id: &str) -> Result<(), String> {
+        if let Some(p) = parts::part(id) {
+            return self.buy_part(p);
+        }
         let item = coins::item(id).ok_or("No such thing")?;
         if self.coins() < item.price {
             return Err("Not enough coins yet".into());
@@ -1003,6 +1015,25 @@ impl Pet {
         if matches!(item.kind, Kind::Head | Kind::Face) {
             self.wear(id);
         }
+        self.events.push(Ev::Sound("pop"));
+        self.save();
+        Ok(())
+    }
+
+    fn buy_part(&mut self, p: &parts::Part) -> Result<(), String> {
+        if !self.owns(p.game) {
+            return Err(format!("Get {} first", coins::item(p.game).map_or("the game", |i| i.name)));
+        }
+        if self.owns(p.id) {
+            return Err("Already yours".into());
+        }
+        if self.coins() < p.price {
+            return Err("Not enough coins yet".into());
+        }
+        let mut o = self.owned();
+        o.push(p.id.into());
+        self.set_owned(o);
+        self.set_bag("coins", json!(self.coins() - p.price));
         self.events.push(Ev::Sound("pop"));
         self.save();
         Ok(())

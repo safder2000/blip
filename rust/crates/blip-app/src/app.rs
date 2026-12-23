@@ -1196,6 +1196,11 @@ impl App {
             .args(["--size", &self.size().to_string(), "--keep", &self.pet.game_kept(id), "--sound", &sound.to_string()])
             .stdout(std::process::Stdio::piped())
             .stdin(std::process::Stdio::piped());
+        // what's been bought for it
+        let have = self.pet.parts(id);
+        if !have.is_empty() {
+            c.args(["--have", &have.join(",")]);
+        }
         if id == "hoops" {
             c.args(["--power", &format!("{:.2}", self.cfg.v.get("hoops_power").and_then(Value::as_f64).unwrap_or(0.5))]);
         }

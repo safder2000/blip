@@ -8,6 +8,8 @@
 
 use blip_core::Rng;
 
+pub use super::cars::Ground;
+
 /// from one height to the next
 pub const DX: f64 = 2.0;
 /// nothing ever gets above this
@@ -22,16 +24,6 @@ pub const LOW: f64 = 14.0;
 pub const HIGH: f64 = 54.0;
 /// the jungle changes after this many stretches
 pub const REGION: u32 = 5;
-
-/// What the wheels are on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ground {
-    Dirt,
-    Mud,
-    Wood,
-    Stone,
-    Stream,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Biome {

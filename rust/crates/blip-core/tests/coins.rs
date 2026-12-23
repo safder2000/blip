@@ -165,3 +165,85 @@ fn games_in_turn_never_pay_more_than_the_hour_allows() {
     }
     assert_eq!((shown, p.coins() - before), (blip_core::coins::GAME_COINS_PER_HOUR, blip_core::coins::GAME_COINS_PER_HOUR));
 }
+
+// ------------------------------------------------ parts for games
+use blip_core::{coins, parts};
+
+fn saved(p: &Pet) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(&p.path).unwrap()).unwrap()
+}
+
+#[test]
+fn parts_have_ids_of_their_own_and_fair_prices() {
+    for (i, p) in parts::PARTS.iter().enumerate() {
+        assert!(coins::item(p.id).is_none() && coins::FINDS.iter().all(|f| f.0 != p.id), "{} is something else already", p.id);
+        assert!(parts::PARTS[..i].iter().all(|q| q.id != p.id && (q.game, q.slot, q.n) != (p.game, p.slot, p.n)), "{} is there twice", p.id);
+        assert!(p.id.starts_with(p.game) && !p.id.contains([',', ' ']) && p.n > 0);
+        assert!(blip_core::games::game(p.game).is_some() && !coins::tradeable(p.id));
+        assert!((10..=400).contains(&p.price), "{}", p.id);
+    }
+}
+
+/// These ids are in people's saves. Never change one, never take one away.
+#[test]
+fn released_ids_stay() {
+    let ids: Vec<&str> = parts::PARTS.iter().map(|p| p.id).collect();
+    let released = [
+        "jungle-green", "jungle-blue", "jungle-zebra", "jungle-ladybird", "jungle-tiger", "jungle-macaw", "jungle-mud", "jungle-smooth",
+        "jungle-balloon", "jungle-buggy", "jungle-bike", "jungle-truck", "jungle-springs", "jungle-engine",
+    ];
+    assert_eq!(ids[..released.len()], released);
+}
+
+#[test]
+fn parts_are_bought_once_and_only_for_a_game_you_have() {
+    let mut p = grown_pet("parts");
+    p.add_coins(500);
+    assert_eq!(p.buy("jungle-buggy"), Err("Get Jungle drive first".into()));
+    assert_eq!((p.coins(), p.owned().len()), (500, 0), "and nothing was paid");
+    p.buy("jungle").unwrap();
+    p.buy("jungle-buggy").unwrap();
+    p.buy("jungle-green").unwrap();
+    assert_eq!(p.coins(), 500 - 15 - 80 - 10);
+    assert!(p.buy("jungle-buggy").is_err() && p.buy("jungle-hovercraft").is_err());
+    assert!(p.buy("jungle-truck").is_ok() && p.buy("jungle-engine").is_err(), "not enough left");
+    assert_eq!(p.coins(), 95);
+    assert_eq!(p.parts("jungle"), ["jungle-green", "jungle-buggy", "jungle-truck"]);
+    assert!(p.parts("hoops").is_empty());
+    assert!(!p.swap_item("jungle-buggy", "party"), "can't be swapped away");
+}
+
+/// A buddy's Blip reads 16 ids of what's owned. With every part bought, the hats still get there.
+#[test]
+fn buddies_see_hats_not_parts() {
+    let mut p = grown_pet("shown");
+    p.add_coins(5000);
+    p.buy("jungle").unwrap();
+    for part in &parts::PARTS {
+        p.buy(part.id).unwrap();
+    }
+    p.buy("crown").unwrap();
+    assert_eq!(p.owned().len(), 2 + parts::PARTS.len());
+    assert_eq!(p.owned_shown(), ["jungle", "crown"]);
+    // and a swap leaves the parts where they are
+    assert!(p.swap_item("crown", "party"));
+    assert_eq!(p.parts("jungle").len(), parts::PARTS.len());
+}
+
+/// A save from before there were parts, and one with things only a later Blip knows.
+#[test]
+fn older_and_newer_saves_lose_nothing() {
+    let path = std::env::temp_dir().join(format!("blip-coins-old-{}.json", std::process::id()));
+    let bag = json!({"coins": 700, "owned": ["shades", "hoops", "plasma", "jungle", "party", "from-the-future"], "head": "party", "pick": 2, "pills": {"energy": 1}, "plasma_keep": "7.2", "plasma_best": 9});
+    std::fs::write(&path, json!({"stage": "adult", "age": 200000.0, "species": "bunny", "bag": bag}).to_string()).unwrap();
+    let mut p = Pet::load(path.clone(), 1000.0);
+    assert!(p.parts("jungle").is_empty());
+    p.buy("jungle-tiger").unwrap();
+    let s = saved(&p);
+    assert_eq!(s["bag"]["owned"], json!(["shades", "hoops", "plasma", "jungle", "party", "from-the-future", "jungle-tiger"]), "added at the end, the rest as it was");
+    for k in ["head", "pick", "pills", "plasma_keep", "plasma_best"] {
+        assert_eq!(s["bag"][k], bag[k], "{k}");
+    }
+    assert_eq!(s["bag"]["coins"], json!(640));
+    let _ = std::fs::remove_file(path);
+}

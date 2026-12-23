@@ -24,6 +24,13 @@ mod shot;
 mod soft;
 mod sound;
 mod updater;
+/// Jungle drive's vehicles and parts: the shop shows them with the same code the game draws them with.
+#[path = "jungle"]
+#[allow(dead_code)]
+mod vehicles {
+    pub mod cars;
+    pub mod garage;
+}
 mod voice;
 mod windows;
 
