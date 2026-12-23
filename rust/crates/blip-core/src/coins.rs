@@ -41,8 +41,8 @@ pub const ITEMS: [Item; 14] = [
     Item { id: "basket", name: "Basket", kind: Kind::Thing, price: 50, about: "A cosy basket to put your pet away in." },
 ];
 
-/// Coins a game can give in an hour at most (baskets pay 1 each).
-pub const GAME_COINS_PER_HOUR: u64 = 20;
+/// Coins the games can give in an hour at most, all of them together (what a shot pays: games.rs).
+pub const GAME_COINS_PER_HOUR: u64 = 40;
 
 /// Curios that sometimes turn up while digging: (id, name). The gem is also worth GEM_COINS.
 pub const FINDS: [(&str, &str); 5] = [("cap", "Bottle cap"), ("key", "Old key"), ("shell", "Snail shell"), ("fossil", "Fossil"), ("gem", "Gem")];

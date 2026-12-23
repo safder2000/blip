@@ -1861,7 +1861,7 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, err: &mut String) {
                         _ => (B { label: "Get", price: None, primary: false, enabled: true }, "fetch"),
                     }
                 };
-                let best = app.pet.hoops_best();
+                let best = app.pet.best("hoops");
                 let badge = if owned && best > 0 { Some(format!("best {best}")) } else { None };
                 let about = match app.addons.hoops() {
                     crate::addons::State::Failed(e) if owned => format!("{} Couldn't download it ({e}).", it.about),

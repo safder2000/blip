@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 use crate::store::{read_json, write_json};
 use crate::coins::{self, Kind};
 use crate::food::{self, Taste};
+use crate::games;
 use crate::Rng;
 
 pub const HOUR: f64 = 3600.0;
@@ -1130,37 +1131,39 @@ impl Pet {
         }
     }
 
-    /// Best game of Hoops so far.
-    pub fn hoops_best(&self) -> u64 {
-        self.bag_u64("hoops_best")
+    /// Best score so far in a game, by its shop id (Hoops: baskets in one go).
+    pub fn best(&self, game: &str) -> u64 {
+        self.bag_u64(&format!("{game}_best"))
     }
 
-    /// Coins games can still give this hour (a basket pays 1, at most GAME_COINS_PER_HOUR an hour).
+    /// Coins the games can still give this hour, all of them together.
     pub fn game_coins_left(&self, now: f64) -> u64 {
-        let hour = (now / 3600.0) as u64;
-        let got = if self.bag_u64("game_hour") == hour { self.bag_u64("game_hour_coins") } else { 0 };
-        coins::GAME_COINS_PER_HOUR.saturating_sub(got)
+        coins::GAME_COINS_PER_HOUR.saturating_sub(self.game_coins_got(now))
     }
 
-    /// A basket in a game: one coin, if this hour's game coins aren't used up. True if paid.
-    pub fn game_coin(&mut self, now: f64) -> bool {
-        if self.game_coins_left(now) == 0 {
-            return false;
+    fn game_coins_got(&self, now: f64) -> u64 {
+        if self.bag_u64("game_hour") == games::hour(now) { self.bag_u64("game_hour_coins") } else { 0 }
+    }
+
+    /// A shot in a game paid `n` coins: into the wallet they go, as far as this hour's limit
+    /// allows. Returns how many that was.
+    pub fn game_coins(&mut self, n: u64, now: f64) -> u64 {
+        let n = n.min(self.game_coins_left(now));
+        if n > 0 {
+            let got = self.game_coins_got(now);
+            self.set_bag("game_hour", json!(games::hour(now)));
+            self.set_bag("game_hour_coins", json!(got + n));
+            self.set_bag("coins", json!(self.coins() + n));
+            self.save();
         }
-        let hour = (now / 3600.0) as u64;
-        let got = if self.bag_u64("game_hour") == hour { self.bag_u64("game_hour_coins") } else { 0 };
-        self.set_bag("game_hour", json!(hour));
-        self.set_bag("game_hour_coins", json!(got + 1));
-        self.set_bag("coins", json!(self.coins() + 1));
-        self.save();
-        true
+        n
     }
 
-    /// A game of Hoops ended with `score` baskets. True if that's a new best.
-    pub fn game_best(&mut self, score: u64) -> bool {
-        let best = score > self.hoops_best();
+    /// A game ended with this score. True if that's a new best.
+    pub fn game_best(&mut self, game: &str, score: u64) -> bool {
+        let best = score > self.best(game);
         if best {
-            self.set_bag("hoops_best", json!(score));
+            self.set_bag(&format!("{game}_best"), json!(score));
             self.save();
         }
         best

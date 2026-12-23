@@ -107,9 +107,37 @@ anywhere else and it walks back from there. No sad faces in a game, whatever its
 
 No end: play as long as you like. Right-click, or the little x by the score, stops. Drag the
 slingshot by its wood onto another screen to play there. The score is a small quiet label by the
-hoop. Each basket pops a coin out of the net that flies up to the score (1 coin a basket, at most
-20 coins an hour from games); buddies see your best score. It runs as its own small program
-(`blip-hoops`).
+hoop. Each basket pops a coin out of the net that flies up to the score; buddies see your best
+score. It runs as its own small program (`blip-hoops`).
+
+A harder shot pays more. An ordinary basket stays as quiet as ever; a trick shot shows its name and
+multiplier ("BANK SHOT x3") and sends out that many coins, with a flash that grows with it.
+
+| Shot | Pays | For someone aiming straight | Going for it |
+| --- | --- | --- | --- |
+| an ordinary basket | 1 | 70 in 100 baskets | |
+| Clean shot: touches nothing | x2 | 16 | 15-45% |
+| Off the wall the hoop hangs on | x2 | 14 | 35-65% |
+| Bounce shot: in after hitting the ground | x2 | 1 | 45-90% |
+| Bank shot: off the wall behind the slingshot | x3 | 0 | 45-90% |
+| Sky shot: a whole screen over the top and back down | x3 | 0-1 | 35-65% |
+| Corner hoop (gold rim): one of the highest places, 1 hoop in 10 | x3 | | |
+| From below: up through the hoop | x5 | 1 | 20-50% |
+
+Two or more at once count as the best one plus 1 ("BANK + BOUNCE x4"), so from below stays the
+special one (6 at most). The odds come from simulated play with a person's wobbly aim
+(`hoops/odds.rs`). Up through the hoop and back down again is one shot. The whole ball has to come
+out over the rim: poking it up into the net and falling back is an ordinary basket.
+
+### What games pay
+
+All games together give at most 40 coins an hour. Once those are gone you can play on; shots still
+get their name, and the label says in how many minutes there's more.
+
+A game tells Blip about every single coin with its own line, `{"coin":1}` (x5: five of them). Blips
+from before trick shots pay one coin a line, so an old Blip with a new game, or the other way
+round, pays exactly what the game showed. New games must do the same: `blip-core/src/games.rs` has
+the rules and the hourly limit, `blip-app/src/games/` the flash, the banner and the coins.
 
 ## Finds shelf
 

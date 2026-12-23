@@ -81,19 +81,54 @@ fn the_bag_survives_a_new_egg() {
 }
 
 #[test]
-fn game_coins_are_one_a_basket_and_capped_each_hour() {
+fn game_coins_are_capped_each_hour() {
+    use blip_core::coins::GAME_COINS_PER_HOUR as CAP;
     let mut p = grown_pet("game");
     let t = 7200.0 * 10.0;
-    assert_eq!(p.game_coins_left(t), blip_core::coins::GAME_COINS_PER_HOUR);
+    assert_eq!(p.game_coins_left(t), CAP);
     let mut paid = 0;
-    for _ in 0..30 {
-        if p.game_coin(t) {
-            paid += 1;
-        }
+    for i in 0..60 {
+        paid += p.game_coins(1 + i % 5, t); // baskets, bank shots, one from below...
     }
-    assert_eq!(paid, blip_core::coins::GAME_COINS_PER_HOUR);
+    assert_eq!(paid, CAP);
     assert_eq!(p.coins(), paid);
     assert_eq!(p.game_coins_left(t + 10.0), 0);
-    assert!(p.game_coin(t + 3600.0), "a new hour pays again");
-    assert!(p.game_best(14) && !p.game_best(9) && p.hoops_best() == 14);
+    assert_eq!(p.game_coins(5, t + 20.0), 0);
+    assert_eq!(p.game_coins(5, t + 3600.0), 5, "a new hour pays again");
+    assert_eq!(p.coins(), CAP + 5);
+}
+
+#[test]
+fn the_hour_is_shared_by_all_games_and_the_last_coins_are_paid_in_part() {
+    use blip_core::coins::GAME_COINS_PER_HOUR as CAP;
+    let mut p = grown_pet("games");
+    let t = 7200.0 * 10.0;
+    p.game_coins(CAP - 2, t); // one game
+    assert_eq!(p.game_coins(5, t + 60.0), 2, "another game, the same hour: only what's left");
+}
+
+#[test]
+fn what_a_game_shows_is_what_blip_pays() {
+    use blip_core::games::{coin_lines, coins_in, Purse};
+    let mut p = grown_pet("purse");
+    let mut t = 7200.0 * 10.0 + 1800.0;
+    let mut purse = Purse::new(p.game_coins_left(t), Some(blip_core::coins::GAME_COINS_PER_HOUR), t);
+    let mut shown = 0;
+    for i in 0..400u64 {
+        t += 17.3;
+        let n = purse.take(1 + i % 6, t);
+        shown += n;
+        // the lines reach Blip a moment later, maybe in the next hour
+        let paid: u64 = coin_lines(n).lines().map(|l| p.game_coins(coins_in(&serde_json::from_str(l).unwrap()), t + 0.4)).sum();
+        assert_eq!(paid, n, "shot {i}");
+    }
+    assert_eq!(p.coins(), shown);
+}
+
+#[test]
+fn every_game_has_its_own_best() {
+    let mut p = grown_pet("best");
+    assert!(p.game_best("hoops", 14) && !p.game_best("hoops", 9) && p.best("hoops") == 14);
+    assert_eq!(p.best("plasma"), 0);
+    assert!(p.game_best("plasma", 3) && p.best("plasma") == 3 && p.best("hoops") == 14);
 }

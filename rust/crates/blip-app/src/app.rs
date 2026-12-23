@@ -126,7 +126,7 @@ pub struct App {
     pub addons: crate::addons::Addons,
     /// a game running (its own process), and one waiting for its download
     game: Option<std::process::Child>,
-    /// lines the game prints ({"coin":1} per paid basket, {"score":..} at the end), read on a thread
+    /// lines the game prints ({"coin":1} per coin, {"score":..} at the end), read on a thread
     game_rx: Option<std::sync::mpsc::Receiver<String>>,
     /// coins this game paid, and where its pet ended up
     game_coins: u64,
@@ -1177,8 +1177,9 @@ impl App {
         let stage = if self.pet.stage() == "egg" { "baby".to_string() } else { self.pet.stage().to_string() };
         let mut c = std::process::Command::new(&path);
         c.args(["--species", self.pet.species(), "--palette", &self.pet.palette(), "--stage", &stage])
-            .args(["--wear", &self.pet.wearing().join(","), "--best", &self.pet.hoops_best().to_string(), "--at", &format!("{x:.0},{y:.0}")])
-            .args(["--coins-left", &left.to_string(), "--size", &self.size().to_string()])
+            .args(["--wear", &self.pet.wearing().join(","), "--best", &self.pet.best("hoops").to_string(), "--at", &format!("{x:.0},{y:.0}")])
+            .args(["--coins-left", &left.to_string(), "--coins-hour", &blip_core::coins::GAME_COINS_PER_HOUR.to_string()])
+            .args(["--size", &self.size().to_string()])
             .args(["--power", &format!("{:.2}", self.cfg.v.get("hoops_power").and_then(Value::as_f64).unwrap_or(0.5))])
             .stdout(std::process::Stdio::piped())
             .stdin(std::process::Stdio::null());
@@ -1212,16 +1213,21 @@ impl App {
         }
     }
 
-    /// What the game said: a coin for each basket as it happens, and its score at the end.
-    fn game_lines(&mut self) {
+    /// What the game said: every coin as it's earned, and its score at the end. Once it has ended
+    /// (`last`), wait for the very last of it, so no coin is lost.
+    fn game_lines(&mut self, last: bool) {
         let Some(rx) = self.game_rx.as_ref() else { return };
-        let lines: Vec<String> = rx.try_iter().collect();
+        let mut lines: Vec<String> = rx.try_iter().collect();
+        if last {
+            while let Ok(l) = rx.recv_timeout(std::time::Duration::from_millis(300)) {
+                lines.push(l);
+            }
+        }
         for l in lines {
             let Ok(v) = serde_json::from_str::<Value>(&l) else { continue };
-            if v.get("coin").is_some() {
-                if self.pet.game_coin(blip_core::now()) {
-                    self.game_coins += 1;
-                }
+            let coins = blip_core::games::coins_in(&v);
+            if coins > 0 {
+                self.game_coins += self.pet.game_coins(coins, blip_core::now());
             } else if let Some(score) = v.get("score").and_then(Value::as_u64) {
                 let f = |k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN);
                 self.game_end = Some((score.min(9999), f("x"), f("y")));
@@ -1245,19 +1251,18 @@ impl App {
         if self.game.is_none() {
             return;
         }
-        self.game_lines();
+        self.game_lines(false);
         let Some(ch) = self.game.as_mut() else { return };
         if matches!(ch.try_wait(), Ok(None)) {
             return;
         }
         // it ended: whatever it said last, then the pet comes back where the game left it
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        self.game_lines();
+        self.game_lines(true);
         self.game = None;
         self.game_rx = None;
         let (score, x, y) = self.game_end.take().unwrap_or((0, f64::NAN, f64::NAN));
-        let best = self.pet.game_best(score);
-        crate::log(&format!("hoops over: {score} baskets, +{} coins, best {}", self.game_coins, self.pet.hoops_best()));
+        let best = self.pet.game_best("hoops", score);
+        crate::log(&format!("hoops over: {score} baskets, +{} coins, best {}", self.game_coins, self.pet.best("hoops")));
         if x.is_finite() && y.is_finite() {
             let (work, scale) = platform::work_area_at(x, y);
             self.work = work;
@@ -2310,6 +2315,7 @@ impl App {
         crate::area::close(self);
         if let Some(mut g) = self.game.take() {
             let _ = g.kill();
+            self.game_lines(true);
         }
         crate::office::shutdown(self);
         self.save();

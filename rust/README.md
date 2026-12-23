@@ -63,6 +63,12 @@ a Mac, where screen capture isn't allowed); `BLIP_LOG=<file>` writes a small eve
 `BLIP_NO_AUDIO=1` / `BLIP_FAKE_MIC=1` test calls without sound devices; `BLIP_UDP_PORT` /
 `BLIP_TCP_PORT` move the office network ports.
 
+Games (`blip-hoops`): `BLIP_HOOPS=<path>` has Blip play a local build, `BLIP_HOOPS_ARGS="--auto
+--shots 5"` plays by itself (`--tricks bank,below,plain` goes for those shots). `BLIP_FILM=<folder>`
+keeps every picture a game shows, and `python rust/tools/film.py <folder> out.gif` makes a GIF of
+them (nothing else on the screen is in it). How often each trick shot happens:
+`cargo test --release -p blip-app --bin blip-hoops study -- --ignored --nocapture`.
+
 ## Build
 
 ```
