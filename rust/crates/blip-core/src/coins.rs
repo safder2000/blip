@@ -24,7 +24,7 @@ pub struct Item {
     pub about: &'static str,
 }
 
-pub const ITEMS: [Item; 15] = [
+pub const ITEMS: [Item; 16] = [
     Item { id: "pick1", name: "Wooden pickaxe", kind: Kind::Pick(1), price: 15, about: "Digs up 2 coins now and then." },
     Item { id: "pick2", name: "Stone pickaxe", kind: Kind::Pick(2), price: 150, about: "Digs up 3 coins a time." },
     Item { id: "pick3", name: "Gold pickaxe", kind: Kind::Pick(3), price: 450, about: "Digs up 5 coins a time." },
@@ -39,6 +39,7 @@ pub const ITEMS: [Item; 15] = [
     Item { id: "dream", name: "Sleep pill", kind: Kind::Pill, price: 15, about: "Use while it sleeps: this nap recovers 3x faster." },
     Item { id: "hoops", name: "Hoops", kind: Kind::Game, price: 4, about: "Sling your pet at a hoop." },
     Item { id: "plasma", name: "Plasma", kind: Kind::Game, price: 10, about: "Charge up. Fire your pet into the portal." },
+    Item { id: "jungle", name: "Jungle drive", kind: Kind::Game, price: 15, about: "A jeep, a jungle, and no end to it." },
     Item { id: "basket", name: "Basket", kind: Kind::Thing, price: 50, about: "A cosy basket to put your pet away in." },
 ];
 

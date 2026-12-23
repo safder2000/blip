@@ -100,7 +100,7 @@ jobs:
           if ("${{ github.ref_name }}".Contains("-")) { $pre = @("--prerelease") }
           # the games: add-ons, downloaded only by people who get them in the shop
           $games = @()
-          foreach ($id in "hoops", "plasma") {
+          foreach ($id in "hoops", "plasma", "jungle") {
             $asset = "blip-$id-windows-x64.exe"
             Copy-Item "rust/target/release/blip-$id.exe" "dist/$asset" -ErrorAction Stop
             $gh = (Get-FileHash "dist/$asset" -Algorithm SHA256).Hash.ToLower()
@@ -174,7 +174,7 @@ jobs:
           shasum -a 256 Blip-mac-arm64.zip > Blip-mac-arm64.zip.sha256
           # the games (add-ons), ad-hoc signed like the app
           games=()
-          for game in hoops plasma; do
+          for game in hoops plasma jungle; do
             asset="blip-$game-mac-arm64"
             cp "../rust/target/release/blip-$game" "$asset"
             codesign --force -s - "$asset"

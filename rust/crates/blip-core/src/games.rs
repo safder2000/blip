@@ -21,9 +21,10 @@ pub struct Game {
     pub score: &'static str,
 }
 
-pub const GAMES: [Game; 2] = [
+pub const GAMES: [Game; 3] = [
     Game { id: "hoops", icon: "hoop", color: 0xff7a1a, score: "best" },
     Game { id: "plasma", icon: "bolt", color: 0x7d5cff, score: "level" },
+    Game { id: "jungle", icon: "jeep", color: 0x4fa53d, score: "km" },
 ];
 
 pub fn game(id: &str) -> Option<&'static Game> {

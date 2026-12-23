@@ -20,7 +20,7 @@
 //!
 //! Prints a line of JSON for every single coin, {"coin":1}; {"keep":"..."} whenever it has got
 //! further (`kept`), which Blip hands back the next time; and one when it ends:
-//! {"score":N,"shots":M,"x":X,"y":Y} (N: how far, in hundreds of metres; where the pet is).
+//! {"score":N,"shots":M,"x":X,"y":Y} (N: how far, in kilometres; where the pet is).
 //! For tests: `--auto` drives by itself and `--flat` with the pedal down all the time, `--seconds N`
 //! stops after that long, `--seed N` is a certain jungle, `--from N` starts at metre N, `--car N` and
 //! `--tyre N` whether found or not, `--mouse "2,300,90,1;3,300,90,0"` moves a pretend mouse (at 2 s
@@ -1035,7 +1035,7 @@ impl ApplicationHandler for Runner {
             g.tick();
             if g.done {
                 if !std::mem::replace(&mut self.reported, true) {
-                    say(&format!("{{\"score\":{},\"shots\":{},\"x\":{:.0},\"y\":{:.0}}}", g.kept.far / 100, 1 + g.tipped, g.px, g.home.work.bottom - 2.0));
+                    say(&format!("{{\"score\":{},\"shots\":{},\"x\":{:.0},\"y\":{:.0}}}", g.kept.far / 1000, 1 + g.tipped, g.px, g.home.work.bottom - 2.0));
                 }
                 el.exit();
                 return;

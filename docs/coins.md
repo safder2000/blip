@@ -61,6 +61,7 @@ have paused, one muted line saying why ("Blip is bored", "asleep", "you're away"
 | Basket | thing | 50 |
 | Hoops | game | 4 |
 | Plasma | game | 10 |
+| Jungle drive | game | 15 |
 
 Pickaxes replace each other (no selling). One hat and one pair of glasses can be worn at a time;
 the pet chirps once when it puts on something new. Wearables show in every pose except the
@@ -214,6 +215,26 @@ there, on a screen that's still there. A shot in the air at that moment doesn't 
 
 The best one counts, plus 1 when there's more than one ("TRIPLE + FIRST TRY x4"), so 6 at most, the
 same as in Hoops. Levels only go forwards, so a first try can't be had twice.
+
+**Jungle drive** (15 coins). A strip of jungle grows out of the taskbar, a quarter to a third of the
+screen high, and the pet drives through it. Hold the mouse button for gas, let go to roll out; in the
+air gas lifts the nose and letting go drops it. The rest of the screen stays free. The track makes itself
+up and never ends; vehicles and tyres stand by the way, further and further on, and a tap on the car or
+on a wheel changes them. Right-click or the x on the sign stops, and next time it goes on where it
+stopped. Buddies see how many kilometres you got. More in `docs/jungle-drive/concept.md`; it's its own
+small program (`blip-jungle`).
+
+| What | Pays |
+| --- | --- |
+| 10 bananas | 1 |
+| Big air: 0.8 seconds or more off the ground | x2 |
+| River jump: over the water without a splash | x2 |
+| Wheelie: 1.5 seconds on the back wheel | x2 |
+| Backflip | x3 |
+| Front flip | x4 |
+| Double flip | x5 |
+
+A trick only counts once it's back on its wheels. The best one counts, plus 1 when there's more than one.
 
 ### What games pay
 
