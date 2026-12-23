@@ -89,6 +89,38 @@ pub fn coins_in(line: &Value) -> u64 {
     line.get("coin").is_some() as u64
 }
 
+// ------------------------------------------------ how loud a game may be
+/// The volume a game gets (0: silent): Blip's own, while its sound is on and nothing wants quiet
+/// (`quiet`: Do-not-disturb, something ringing, a call). It starts with `--sound N`, and hears
+/// [`sound_line`] on its stdin when that changes. Older games know neither, and make no sound.
+pub fn volume(on: bool, volume: f64, quiet: bool) -> u32 {
+    if on && !quiet { volume.clamp(0.0, 100.0).round() as u32 } else { 0 }
+}
+
+/// What Blip tells a running game.
+pub fn sound_line(volume: u32) -> String {
+    format!("{{\"sound\":{volume}}}")
+}
+
+/// Tells a running game its new volumes, a line each, on a thread: a game that doesn't listen (an
+/// older one) or has just ended can't hold Blip up.
+pub fn tell(mut to: impl std::io::Write + Send + 'static) -> std::sync::mpsc::Sender<u32> {
+    let (tx, rx) = std::sync::mpsc::channel::<u32>();
+    std::thread::spawn(move || {
+        for v in rx {
+            if writeln!(to, "{}", sound_line(v)).and_then(|_| to.flush()).is_err() {
+                break;
+            }
+        }
+    });
+    tx
+}
+
+/// The volume in a line from Blip (None: it's about something else).
+pub fn sound_in(line: &str) -> Option<f64> {
+    serde_json::from_str::<Value>(line).ok()?.get("sound")?.as_f64()
+}
+
 // ------------------------------------------------ the hourly limit
 /// The hour a moment belongs to, for the hourly limit.
 pub fn hour(now: f64) -> u64 {
@@ -193,6 +225,58 @@ mod tests {
         // an old game: always one line a basket
         assert_eq!(new_blip("{\"coin\":1}\n{\"coin\":1}"), 2);
         assert_eq!(new_blip("{\"score\":3,\"shots\":4}"), 0);
+    }
+
+    #[test]
+    fn a_game_is_as_loud_as_blip_and_silent_when_blip_should_be() {
+        assert_eq!(volume(true, 65.0, false), 65);
+        assert_eq!(volume(false, 65.0, false), 0, "Blip's sound is off");
+        assert_eq!(volume(true, 65.0, true), 0, "a call, or Do-not-disturb");
+        assert_eq!((volume(true, 0.0, false), volume(true, 400.0, false), volume(true, f64::NAN, false)), (0, 100, 0));
+        for v in [0, 1, 65, 100] {
+            assert_eq!(sound_in(&sound_line(v)), Some(v as f64));
+        }
+        assert_eq!((sound_in("{\"coin\":1}"), sound_in("{\"sound\":\"x\"}"), sound_in("")), (None, None, None));
+    }
+
+    /// A game that never reads what it's told, and one that's gone.
+    #[test]
+    fn telling_a_game_never_waits_for_it() {
+        struct Deaf;
+        impl std::io::Write for Deaf {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                Ok(0)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        struct Gone(std::sync::mpsc::Sender<Vec<u8>>);
+        impl std::io::Write for Gone {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.send(b.to_vec()).map(|_| b.len()).map_err(|_| std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let t = std::time::Instant::now();
+        let deaf = tell(Deaf);
+        (0..100).for_each(|v| deaf.send(v).unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ends = tell(Gone(tx));
+        ends.send(65).unwrap();
+        let mut said = vec![];
+        while !said.ends_with(b"\n") {
+            said.extend(rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap());
+        }
+        assert_eq!(sound_in(std::str::from_utf8(&said).unwrap()), Some(65.0));
+        drop(rx);
+        for v in 0..100 {
+            let _ = ends.send(v);
+        }
+        assert!(t.elapsed().as_secs_f64() < 5.0);
     }
 
     #[test]

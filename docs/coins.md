@@ -8,7 +8,8 @@ away from work. Reviewed by a critic pass before building; their changes are fol
 ## The calm contract
 
 1. **Nothing asks for attention.** No cards, no sounds, no badges, no reminders, no streaks,
-   no daily rewards, nothing that expires. Coins never decay; ignoring them loses nothing.
+   no daily rewards, nothing that expires. Coins never decay; ignoring them loses nothing. (A game
+   somebody started may make a sound, if Blip's sound is on.)
 2. **Ignoring it is fine.** A coin on the taskbar gets picked up by the pet itself.
 3. **Small on screen.** At most 2 coins lie on the taskbar line (tiny, poop-sized). Dug coins go
    straight into the wallet with a small coin rising over the pet. Digging is a short swing in
@@ -141,6 +142,10 @@ have in it. Let go and the pet is off across the whole screen like a bolt, far f
 hardest throw in Hoops, off the real edges and the walls, leaving a trail of plasma that turns hotter
 with every bounce and takes over a second to fade. Into the portal.
 
+At every bounce the light runs off along the wall both ways, round its corners, a few thin sparks leave
+the way the pet does, and a bright point marks where the path turned. The first bounce of a shot is the
+quietest and each one after it a little stronger; the portal stays the biggest moment.
+
 There's no board and no background: only the game's own things are drawn, over whatever is open, and
 only the slingshot, the pet and the little label by it can be clicked. Everything else goes on
 working as always, right through the walls. The trail has a dark haze around it so it shows on a
@@ -172,13 +177,24 @@ Right-click or the x by the score stops. Drag the slingshot by its post to the o
 screen or onto another one: the level is laid out anew there. Buddies see the last level you did.
 It's its own small program too (`blip-plasma`).
 
-The gear next to the score has two switches, both off to begin with and both remembered:
+**It sounds like a little tune.** Small retro sounds, round and quiet. A soft hum rises with the charge,
+with a faint tick for every bounce that's loaded; every bounce is a small bell one step higher in the
+same scale; the portal swallows, then the chord the notes were leading to rings out, a note or two
+richer from x3 on. A miss only fizzles, softly. Walls, the menu and the pet popping up again make no
+sound. All of it is quieter than Blip's own chirps.
 
-- **Use all my screens** (only there with more than one). The bolt flies from one screen to the next
+**No sound unless Blip's own sound is on** (Settings, off by default), and at Blip's volume. It's silent
+on Do-not-disturb, while a call or an alarm rings and while people talk, also when that starts in the
+middle of a game.
+
+The gear next to the score has these switches, all of them remembered:
+
+- **Sound**, on to begin with: mutes this game alone. When Blip's own sound is off it says so instead.
+- **Use all my screens** (only there with more than one, off to begin with). The bolt flies from one screen to the next
   where their edges touch, over a taskbar in between too, and bounces where there's no neighbour.
   Screens of different sizes leave corners nobody can see; those are solid, and nothing needed to
   win is ever in one. On three levels out of four the portal is on another screen.
-- **Play in a box.** A chamber of light unfolds on the taskbar with its own slingshot and its own
+- **Play in a box** (off to begin with). A chamber of light unfolds on the taskbar with its own slingshot and its own
   levels, for who'd rather keep the rest of the screen free. Drag it by its top edge. It pays the
   same out of the same hourly limit, and remembers its own level.
 
@@ -211,6 +227,11 @@ the rules and the hourly limit, `blip-app/src/games/` the flash, the banner and 
 
 A game that wants to go on next time says how far it has got, `{"keep":"7.2 b3.0"}` (Plasma: level 7
 after 2 tries, level 3 in the box): Blip keeps that text as it is and hands it back with `--keep`.
+
+Blip starts every game with `--sound N`: its own volume, or 0 for no sound (its sound is off, or
+Do-not-disturb, a call, an alarm). When that changes during a game it writes `{"sound":N}` to the
+game's stdin. A game without that flag makes no sound. `blip-app/src/games/sound.rs` does all of it,
+and makes the sounds in code: short ones that overlap, and ones that keep running, like an engine.
 
 **Another game** is an item in the shop (`coins::ITEMS`), a line in `games::GAMES` (icon, colour, what
 its score is called), a program `blip-<id>` in `blip-app` and its name in `release.yml`. The menu,

@@ -130,6 +130,8 @@ pub struct App {
     game_id: &'static str,
     /// lines the game prints ({"coin":1} per coin, {"score":..} at the end), read on a thread
     game_rx: Option<std::sync::mpsc::Receiver<String>>,
+    /// how loud it may be: the last it heard, and where to say it (a thread writes it)
+    game_sound: (u32, Option<std::sync::mpsc::Sender<u32>>),
     /// coins this game paid, and where its pet ended up
     game_coins: u64,
     game_end: Option<(u64, f64, f64)>,
@@ -270,6 +272,7 @@ impl App {
             game: None,
             game_id: "",
             game_rx: None,
+            game_sound: (0, None),
             game_coins: 0,
             game_end: None,
             game_wanted: None,
@@ -531,6 +534,12 @@ impl App {
     pub fn play_sound(&mut self, name: &str, looped: bool) {
         let (on, vol) = (self.cfg.bool("sound"), self.cfg.f64("volume"));
         self.sound.play(name, looped, on, if self.cfg.v.contains_key("volume") { vol } else { 60.0 });
+    }
+
+    /// How loud a game may be right now: like Blip, and silent when somebody rings or talks, or
+    /// on Do-not-disturb.
+    fn game_volume(&self) -> u32 {
+        blip_core::games::volume(self.cfg.bool("sound"), self.volume(), self.cfg.bool("dnd") || self.busy_with_people())
     }
 
     // ------------------------------------------------ the loop
@@ -1178,14 +1187,15 @@ impl App {
         // the pet's feet: the game's pet starts right there and walks over to the slingshot
         let (x, y) = (self.body.x + self.geo.w as f64 / 2.0, self.body.y + self.geo.h as f64 - 4.0);
         let left = self.pet.game_coins_left(blip_core::now());
+        let sound = self.game_volume();
         let stage = if self.pet.stage() == "egg" { "baby".to_string() } else { self.pet.stage().to_string() };
         let mut c = std::process::Command::new(&path);
         c.args(["--species", self.pet.species(), "--palette", &self.pet.palette(), "--stage", &stage])
             .args(["--wear", &self.pet.wearing().join(","), "--best", &self.pet.best(id).to_string(), "--at", &format!("{x:.0},{y:.0}")])
             .args(["--coins-left", &left.to_string(), "--coins-hour", &blip_core::coins::GAME_COINS_PER_HOUR.to_string()])
-            .args(["--size", &self.size().to_string(), "--keep", &self.pet.game_kept(id)])
+            .args(["--size", &self.size().to_string(), "--keep", &self.pet.game_kept(id), "--sound", &sound.to_string()])
             .stdout(std::process::Stdio::piped())
-            .stdin(std::process::Stdio::null());
+            .stdin(std::process::Stdio::piped());
         if id == "hoops" {
             c.args(["--power", &format!("{:.2}", self.cfg.v.get("hoops_power").and_then(Value::as_f64).unwrap_or(0.5))]);
         }
@@ -1207,6 +1217,7 @@ impl App {
                     });
                 }
                 self.game_rx = Some(rx);
+                self.game_sound = (sound, ch.stdin.take().map(blip_core::games::tell));
                 self.game_coins = 0;
                 self.game_end = None;
                 self.game = Some(ch);
@@ -1266,6 +1277,13 @@ impl App {
             return;
         }
         self.game_lines(false);
+        // a call, Do-not-disturb or the sound's own switch, in the middle of a game
+        let sound = self.game_volume();
+        if std::mem::replace(&mut self.game_sound.0, sound) != sound {
+            if let Some(tx) = &self.game_sound.1 {
+                let _ = tx.send(sound);
+            }
+        }
         let Some(ch) = self.game.as_mut() else { return };
         if matches!(ch.try_wait(), Ok(None)) {
             return;
@@ -1274,6 +1292,7 @@ impl App {
         self.game_lines(true);
         self.game = None;
         self.game_rx = None;
+        self.game_sound.1 = None;
         let (score, x, y) = self.game_end.take().unwrap_or((0, f64::NAN, f64::NAN));
         let id = self.game_id;
         let best = self.pet.game_best(id, score);

@@ -7,7 +7,8 @@
 //!
 //! The plasma is a sheet of heat: the bolt writes "white hot" wherever it goes, every cell cools
 //! down on its own, and a cell's colour depends on how hot it is (white, then the bolt's colour,
-//! then violet, then gone). That's the trail, the charge's glow and the walls lighting up.
+//! then violet, then gone). That's the trail and the charge's glow. What a bounce leaves is drawn on
+//! top of it (`Stage::bounce`): it has to be gone long before the trail is.
 
 use blip_core::Rng;
 use blip_pet::sprites::{Sprite, GH};
@@ -85,6 +86,42 @@ struct Ring {
     c: u32,
 }
 
+/// A thin line of light flying off a bounce.
+struct Streak {
+    x: f64,
+    y: f64,
+    /// how far it's come: it's never longer than that
+    far: f64,
+    vx: f64,
+    vy: f64,
+    age: f64,
+    life: f64,
+    c: u32,
+}
+
+/// The light that runs along a wall from where it was hit, both ways and round its corners.
+struct Ripple {
+    /// the cells it runs over: which, how far along the wall, and how bright it gets (1: the wall's
+    /// own rim, less: right in front of it)
+    cells: Vec<(usize, f32, f32)>,
+    age: f64,
+    life: f64,
+    reach: f64,
+    hue: u8,
+}
+
+/// The point where the path turns.
+struct Glint {
+    x: f64,
+    y: f64,
+    age: f64,
+    size: f64,
+    c: u32,
+}
+
+/// how long a glint shows
+const GLINT: f64 = 0.26;
+
 /// A little "x3" floating up from a bounce.
 struct Pop {
     x: f64,
@@ -129,6 +166,9 @@ pub struct Stage {
     colors: Vec<[u32; 256]>,
     sparks: Vec<Spark>,
     rings: Vec<Ring>,
+    streaks: Vec<Streak>,
+    ripples: Vec<Ripple>,
+    glints: Vec<Glint>,
     pops: Vec<Pop>,
     pub rng: Rng,
     shake: f64,
@@ -190,6 +230,9 @@ impl Stage {
             colors: heat_colors(c.boxed),
             sparks: vec![],
             rings: vec![],
+            streaks: vec![],
+            ripples: vec![],
+            glints: vec![],
             pops: vec![],
             rng: Rng::new(),
             shake: 0.0,
@@ -217,6 +260,9 @@ impl Stage {
             }
         }
         self.sparks.clear();
+        self.streaks.clear();
+        self.ripples.clear();
+        self.glints.clear();
         self.pops.clear();
     }
 
@@ -292,6 +338,39 @@ impl Stage {
         self.sparks.drain(..over);
     }
 
+    /// It bounced: hit the wall `at` this point, facing `n`, turned at `turn` and is off along `out`.
+    /// `k` 0..1 is how far along a chain it is: the first one's quiet, each a little stronger.
+    pub fn bounce(&mut self, l: &Level, at: (f64, f64), n: (f64, f64), turn: (f64, f64), out: (f64, f64), k: f64, hue: u8) {
+        // the wall: light running off both ways
+        let reach = 34.0 + 26.0 * k;
+        self.ripples.push(Ripple { cells: rim(l, self.boxed, (self.w, self.h), at, reach), age: 0.0, life: 0.4 + 0.1 * k, reach, hue });
+        // the path: a clean point where it turns, with nothing else lying about there
+        self.sparks.retain(|s| (s.x - turn.0).hypot(s.y - turn.1) > 14.0);
+        let c = color(hue as u64);
+        self.glints.push(Glint { x: turn.0, y: turn.1, age: 0.0, size: 4.0 + 3.0 * k, c });
+        // sparks the way it goes, between its path and the wall, and a few skidding along the wall
+        let on = out.0 * -n.1 + out.1 * n.0;
+        let steep = on.abs() < 0.25;
+        let body = mix(c, if matches!(hue, 3 | 4) { EMBER } else { VIOLET }, 0.25);
+        let many = (6.0 + 4.0 * k) as u32;
+        for i in 0..many {
+            // (straight at the wall there's no way on: some go either way)
+            let side = if steep { if i % 2 == 0 { 1.0 } else { -1.0 } } else { on.signum() };
+            let t = (-n.1 * side, n.0 * side);
+            let skid = i % 4 == 3;
+            // from the wall (0) up to straight off it (1)
+            let up = (out.0 * n.0 + out.1 * n.1).clamp(0.0, 1.0).asin() / std::f64::consts::FRAC_PI_2;
+            // (spread evenly, and neighbours never as fast as each other, or they clump)
+            let fan = 0.2 + 0.74 * (i as f64 + self.rng.range(0.3, 0.7)) / many as f64;
+            let a = if skid { self.rng.range(0.02, 0.06) } else { up * fan } * std::f64::consts::FRAC_PI_2;
+            let v = ([1.0, 0.58, 0.8][i as usize % 3] + self.rng.range(-0.06, 0.06)) * (430.0 + 120.0 * k);
+            let (vx, vy) = ((t.0 * a.cos() + n.0 * a.sin()) * v, (t.1 * a.cos() + n.1 * a.sin()) * v);
+            let life = self.rng.range(0.2, 0.36);
+            self.streaks.push(Streak { x: at.0 + n.0 * 1.5, y: at.1 + n.1 * 1.5, far: 0.0, vx, vy, age: 0.0, life, c: body });
+        }
+        self.shake(0.9 + 0.9 * k);
+    }
+
     /// Bits of light drawn into the charging pet.
     pub fn gather(&mut self, x: f64, y: f64, c: u32) {
         let (a, d, life) = (self.rng.range(0.0, std::f64::consts::TAU), self.rng.range(20.0, 36.0), self.rng.range(0.18, 0.34));
@@ -317,7 +396,8 @@ impl Stage {
     }
 
     pub fn busy(&self) -> bool {
-        self.shake > 0.0 || !self.sparks.is_empty() || !self.rings.is_empty() || !self.pops.is_empty() || self.warm.iter().any(|w| w.1 > w.0) || (!self.boxed && self.t < COMES + 0.1)
+        let bounced = !self.streaks.is_empty() || !self.ripples.is_empty() || !self.glints.is_empty();
+        bounced || self.shake > 0.0 || !self.sparks.is_empty() || !self.rings.is_empty() || !self.pops.is_empty() || self.warm.iter().any(|w| w.1 > w.0) || (!self.boxed && self.t < COMES + 0.1)
     }
 
     /// Let `dt` seconds pass: heat cools, sparks fly.
@@ -370,6 +450,23 @@ impl Stage {
         self.rings.retain_mut(|r| {
             r.age += dt;
             r.age < r.life
+        });
+        let slows = (-dt * 8.0).exp();
+        self.streaks.retain_mut(|s| {
+            s.age += dt;
+            s.x += s.vx * dt;
+            s.y += s.vy * dt;
+            s.far += s.vx.hypot(s.vy) * dt;
+            (s.vx, s.vy) = (s.vx * slows, s.vy * slows);
+            s.age < s.life
+        });
+        self.ripples.retain_mut(|r| {
+            r.age += dt;
+            r.age < r.life
+        });
+        self.glints.retain_mut(|g| {
+            g.age += dt;
+            g.age < GLINT
         });
         self.pops.retain_mut(|p| {
             p.age += dt;
@@ -429,6 +526,74 @@ impl Stage {
         }
     }
 
+    /// What bounces leave: light running along the walls, sparks, and the points of the path.
+    pub fn paint_bounces(&self, cv: &mut Canvas) {
+        for r in &self.ripples {
+            let k = r.age / r.life;
+            // (it's there at once, wider than the pet, and then runs)
+            let front = 10.0 + (r.reach - 8.0) * (1.0 - (1.0 - k).powi(2));
+            for (i, d, bright) in &r.cells {
+                // a short bright piece runs ahead, weaker the farther it's come, and little stays behind
+                let behind = front - *d as f64;
+                if behind < 0.0 {
+                    continue;
+                }
+                let far = *d as f64 / (r.reach + 2.0);
+                let b = (-(behind - 6.0).max(0.0) / 6.0).exp() * (1.0 - far * far) * (1.0 - k * k);
+                if b < 0.04 {
+                    continue;
+                }
+                // (the colours of heat: they show on anything)
+                let c = self.colors[r.hue as usize & 7][(b * *bright as f64 * 250.0) as usize & 255];
+                let under = cv.px[*i];
+                cv.px[*i] = match (self.boxed, *bright > 0.5) {
+                    (false, _) => over(under, c),
+                    (true, false) => add(under, c),
+                    // (added to a bright rim, any colour would end up another one, or white)
+                    (true, true) => under & 0xff00_0000 | mix(under & 0xff_ffff, self.colors[r.hue as usize & 7][(100.0 + 105.0 * b) as usize & 255], (b * 1.4).min(1.0)),
+                };
+            }
+        }
+        for s in &self.streaks {
+            let k = s.age / s.life;
+            let a = 1.0 - k * k;
+            // from its head back along the way it came
+            // (one cell per step the long way, so it's a clean line)
+            let n = (s.vx.hypot(s.vy) * 0.022).min(s.far) + 1.0;
+            let v = s.vx.abs().max(s.vy.abs()).max(1.0);
+            let cell = |i: i32| ((s.x - s.vx / v * i as f64).floor() as i32, (s.y - s.vy / v * i as f64).floor() as i32);
+            if !self.boxed {
+                // (a thin shadow, to show on a white page)
+                for i in 0..n as i32 {
+                    let (x, y) = cell(i);
+                    fill(cv, x, y + 1, x + 1, y + 2, DEEP, (110.0 * a * (1.0 - i as f64 / n)) as u32);
+                }
+            }
+            for i in 0..n as i32 {
+                let (x, y) = cell(i);
+                let back = i as f64 / n;
+                // (white hot at its head, less so where the page may be white)
+                let hue = if self.boxed { 0.3 } else { 0.6 };
+                fill(cv, x, y, x + 1, y + 1, mix(0xffffff, s.c, (hue + k + 1.5 * back).min(1.0)), (255.0 * a * (1.0 - 0.6 * back)) as u32);
+            }
+        }
+        for g in &self.glints {
+            let k = g.age / GLINT;
+            let (x, y) = (g.x as i32, g.y as i32);
+            let arm = g.size * (1.0 - k);
+            let c = mix(0xffffff, g.c, 0.3 * k);
+            for i in 0..=arm as i32 {
+                let a = (255.0 * (1.0 - i as f64 / (arm + 1.0)) * (1.0 - k * k)) as u32;
+                for (dx, dy) in [(i, 0), (-i, 0), (0, i), (0, -i)] {
+                    fill(cv, x + dx, y + dy, x + dx + 1, y + dy + 1, c, a);
+                }
+            }
+            if k < 0.5 {
+                fill(cv, x - 1, y - 1, x + 2, y + 2, c, (230.0 * (1.0 - k)) as u32);
+            }
+        }
+    }
+
     pub fn paint_bits(&self, cv: &mut Canvas) {
         for r in &self.rings {
             let k = r.age / r.life;
@@ -482,6 +647,81 @@ impl Stage {
             }
         }
     }
+}
+
+/// The cells along the walls around a point where one was hit, as far as `reach`: which, how far
+/// along the wall, and how bright it gets (1: the wall's own rim). It goes round corners, from a wall
+/// on to the floor it stands on, and from one screen's edge to the next one's.
+fn rim(l: &Level, boxed: bool, (w, h): (i32, i32), hit: (f64, f64), reach: f64) -> Vec<(usize, f32, f32)> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Is {
+        Air,
+        Wall,
+        /// the end of a screen: solid, but there's nothing there to draw on
+        End,
+        Void,
+    }
+    let is = |x: i32, y: i32| {
+        let (fx, fy) = (x as f64 + 0.5, y as f64 + 0.5);
+        if fx < l.room.left || fx > l.room.right || fy < l.room.top || fy > l.room.floor {
+            // (the box has a frame)
+            return if boxed { Is::Wall } else { Is::End };
+        }
+        match l.blocks.iter().find(|b| b.distance(fx, fy) == 0.0).map(|b| b.kind) {
+            None => Is::Air,
+            Some(Kind::Wall) => Is::Wall,
+            Some(Kind::Edge) => Is::End,
+            Some(Kind::Void) => Is::Void,
+        }
+    };
+    let around = |x: i32, y: i32| (-1..=1).flat_map(move |dy| (-1..=1).map(move |dx| (x + dx, y + dy))).filter(move |p| *p != (x, y));
+    // cells right in front of a wall, and how far along it they are
+    let side = |x: i32, y: i32| is(x, y) == Is::Air && around(x, y).any(|(a, b)| !matches!(is(a, b), Is::Air | Is::Void));
+    let (hx, hy) = (hit.0.floor() as i32, hit.1.floor() as i32);
+    let near = (-3..=3).flat_map(|dy| (-3..=3).map(move |dx| (hx + dx, hy + dy)));
+    let far = |p: &(i32, i32)| (p.0 as f64 + 0.5 - hit.0).hypot(p.1 as f64 + 0.5 - hit.1);
+    let Some(start) = near.filter(|p| side(p.0, p.1)).min_by(|a, b| far(a).total_cmp(&far(b))) else { return vec![] };
+    let mut been = std::collections::HashMap::from([(start, 0.0f32)]);
+    let mut next = std::collections::VecDeque::from([start]);
+    while let Some((x, y)) = next.pop_front() {
+        let d = been[&(x, y)];
+        for (a, b) in around(x, y) {
+            let to = d + if a != x && b != y { 1.4 } else { 1.0 };
+            if to as f64 <= reach && been.get(&(a, b)).map_or(true, |old| to < *old - 0.01) && side(a, b) {
+                been.insert((a, b), to);
+                next.push_back((a, b));
+            }
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    let mut put = |x: i32, y: i32, d: f32, bright: f32| {
+        if x >= 0 && y >= 0 && x < w && y < h {
+            // (reached from two cells: the nearer one, as bright as the brighter one)
+            let e = out.entry((y * w + x) as usize).or_insert((d, bright));
+            *e = (e.0.min(d), e.1.max(bright));
+        }
+    };
+    for ((x, y), d) in &been {
+        let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        let mut wall = false;
+        for (dx, dy) in sides {
+            if is(x + dx, y + dy) == Is::Wall {
+                put(x + dx, y + dy, *d, 1.0);
+                wall = true;
+            }
+        }
+        let end = sides.iter().find(|s| is(x + s.0, y + s.1) == Is::End);
+        // in front of a wall it covers the wall's dark edge; a screen's end has only these to show it
+        put(*x, *y, *d, if wall { 0.74 } else if end.is_some() { 1.0 } else { 0.4 });
+        if let (false, Some((dx, dy))) = (wall, end) {
+            if is(x - dx, y - dy) == Is::Air {
+                put(x - dx, y - dy, *d, 0.44);
+            }
+        }
+    }
+    let mut out: Vec<_> = out.into_iter().map(|(i, (d, bright))| (i, d, bright)).collect();
+    out.sort_by_key(|c| c.0);
+    out
 }
 
 /// a wall flies in for this long, each a little later than the last
@@ -841,5 +1081,49 @@ pub fn ball(cv: &mut Canvas, g: &Sprite, x: f64, y: f64, k: f64, white: f64) {
         if px >= 0 && py >= 0 && px < cv.w && py < cv.h {
             cv.px[(py * cv.w + px) as usize] = 0xff00_0000 | if white > 0.0 { mix(c, 0xffffff, white) } else { c };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::levels::level;
+    use super::super::place::screens_for_tests;
+    use super::super::world::{Bolt, Ev};
+    use super::*;
+
+    #[test]
+    fn light_runs_along_the_wall_that_was_hit() {
+        let (mut hits, mut both, mut slowest) = (0, 0, 0.0f64);
+        for (name, c) in screens_for_tests().into_iter().chain([("box".to_string(), Court::chamber())]) {
+            let (w, h) = c.size();
+            for n in [2, 9, 14, 17, 25] {
+                let l = level(n, &c);
+                for angle in (-170..180).step_by(20) {
+                    let mut b = Bolt::new(&l, angle as f64, 4);
+                    while let (_, Some(Ev::Bounce { at, n, .. })) = b.fly(&l, 9999.0) {
+                        let start = std::time::Instant::now();
+                        let cells = rim(&l, c.boxed, (w, h), at, 60.0);
+                        slowest = slowest.max(start.elapsed().as_secs_f64());
+                        let mid = |i: usize| ((i as i32 % w) as f64 + 0.5, (i as i32 / w) as f64 + 0.5);
+                        let what = format!("{name}, {angle} deg, hit at {at:?}");
+                        assert!(cells.iter().any(|c| c.2 == 1.0), "no light: {what}");
+                        for (i, d, _) in &cells {
+                            let (x, y) = mid(*i);
+                            assert!((x - at.0).hypot(y - at.1) <= *d as f64 + 6.0, "light out of nowhere: {what}");
+                            // on a wall's rim or right in front of one
+                            let edge = (x - l.room.left).min(l.room.right - x).min(y - l.room.top).min(l.room.floor - y);
+                            let near = l.blocks.iter().map(|b| b.distance(x, y)).fold(edge, f64::min);
+                            assert!(near < 2.5, "light in the middle of the air at {x},{y}: {what}");
+                        }
+                        // both ways from where it was hit
+                        let way = |i: usize| (mid(i).0 - at.0) * -n.1 + (mid(i).1 - at.1) * n.0;
+                        both += (cells.iter().any(|c| way(c.0) > 5.0) && cells.iter().any(|c| way(c.0) < -5.0)) as u32;
+                        hits += 1;
+                    }
+                }
+            }
+        }
+        println!("{hits} bounces, {both} of them lit both ways, {:.2} ms at most", slowest * 1000.0);
+        assert!(hits > 1000 && both * 100 > hits * 85, "{both} of {hits}");
     }
 }
