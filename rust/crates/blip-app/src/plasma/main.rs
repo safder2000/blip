@@ -196,9 +196,8 @@ struct Game {
     popped: f64,
     /// it's in the slingshot while a level comes in
     seated: bool,
-    /// the way it flew, and whether it was only partly charged
+    /// the way it flew
     flown: Vec<(f64, f64)>,
-    weak: bool,
     /// the last miss' path, faint, to learn from
     ghost: Vec<(f64, f64)>,
     show: Option<Show>,
@@ -334,7 +333,6 @@ impl Game {
             popped: -9.0,
             seated: false,
             flown: vec![],
-            weak: false,
             ghost: vec![],
             show: None,
             flash: (-9.0, 0),
@@ -783,7 +781,7 @@ impl Game {
         self.tries += 1;
         self.shots += 1;
         self.keep();
-        self.weak = self.charge < 1.0;
+        let weak = self.charge < 1.0;
         self.bolt = Bolt::new(&self.level, self.aim, self.energy(self.charge));
         // (a big screen is crossed as fast as a small one)
         self.speed = (SLOW + (FAST - SLOW) * self.charge * self.charge) * self.place.court.unit.max(1.0);
@@ -794,7 +792,7 @@ impl Game {
         let d = self.dir();
         self.stage.spray(sx, sy, (8.0 + 22.0 * self.charge) as u32, Some((-d.0, -d.1)), 90.0 + 130.0 * self.charge, CYAN);
         self.stage.shake(1.0 + 2.2 * self.charge);
-        if !self.weak {
+        if !weak {
             self.flash = (now, CYAN);
         }
         log(&format!("shot {} at level {} (try {}): {:.1} deg, charge {:.2}", self.shots, self.n, self.tries, self.aim.to_degrees(), self.charge));
@@ -869,10 +867,6 @@ impl Game {
         } else {
             self.stage.ring(at.0, at.1, 11.0, 0.3, DIM);
             self.stage.spray(at.0, at.1, 12, Some(n), 100.0, DIM);
-            // it had no bounces left: say so if holding on longer would have helped
-            if self.weak {
-                self.stage.pop(self.bolt.x, self.bolt.y - 10.0, "HOLD LONGER!".into(), CYAN);
-            }
         }
         log(&format!("missed after {} bounces{}", self.bolt.bounces, if void { ", into a void" } else { "" }));
         self.go(Phase::Lost, now);
@@ -1147,15 +1141,6 @@ impl Game {
             let k = 1.0 - (now - self.flash.0) / 0.22;
             if (0.0..=1.0).contains(&k) {
                 fill(&mut cv, LEFT as i32, TOP as i32, RIGHT as i32, FLOOR as i32, self.flash.1, (70.0 * k * k) as u32);
-            }
-        }
-        if self.shots == 0 && self.n <= 2 && matches!(self.phase, Phase::Ready | Phase::Charging) {
-            let what: &[&str] = if !charging { &["PULL BACK AND HOLD", "THEN LET GO"] } else if self.charge >= 1.0 { &["LET GO!"] } else { &["HOLD ON..."] };
-            let (x, y) = self.level.sling;
-            let y = if boxed { y + 30.0 } else { y - 58.0 };
-            for (i, what) in what.iter().enumerate() {
-                let w = text_width(what, 1);
-                text(&mut cv, (x as i32 - w / 2).clamp(9, self.place.court.all.right as i32 - 9 - w), y as i32 + i as i32 * 10, what, 1, if charging { CYAN } else { 0xd6d2ff }, 235);
             }
         }
         if boxed {

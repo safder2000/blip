@@ -146,6 +146,8 @@ only the slingshot, the pet and the little label by it can be clicked. Everythin
 working as always, right through the walls. The trail has a dark haze around it so it shows on a
 white page as well as on a dark one.
 
+- **No instructions.** Nothing in the game says what to do. The charge building up, the ring filling and
+  the dots show it. Words are only for the level, the try, the coins and the names of shots.
 - **Never straight.** Walls, corners, slopes and diamonds are always in the way of the direct shot,
   so you bank it. Red voids swallow the pet instead of bouncing it.
 - **A portal, not a hoop.** The bolt comes at it from any side, off any wall. A hoop only makes sense
@@ -154,7 +156,7 @@ white page as well as on a dark one.
 - **The dots only show the start:** to the first bounce and a little on (the second one on levels 1-3).
   Working out the rest is the fun. The last miss stays on as a faint line to correct from, and
   after every 4 misses the dots reach one bounce further, so nobody stays stuck.
-- **Let go too early** and the shot has fewer bounces in it and fizzles out ("HOLD LONGER!").
+- **Let go too early** and the shot has fewer bounces in it and fizzles out.
 - **Levels.** Laid out for the screen they're played on, whatever its size and shape. 1-10 are made
   by hand, one idea at a time, and fitted to the screen (where one can't be, it's made up instead).
   From 11 on they're made up from their own number: walls go up at random and a solver tries every angle, all the way round, until there's a
