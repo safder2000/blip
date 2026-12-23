@@ -37,23 +37,34 @@ shop. [sketch.html](sketch.html) is the rough sketch it started from (open it in
 - A wooden sign in the corner shows the distance, the bananas and the coins. Drag it to another screen
   and the jungle grows there instead.
 
-### Vehicles and tyres
+### Vehicles, tyres, paint and what's built in
 
-Found by driving far, not bought: they stand overgrown by the way, and driving up to one puts you in it.
+The game comes with the jeep on all-round tyres, and that gets through everything. The rest is bought in
+the shop, with coins, once you have the game:
 
-| Found at | What | Feels like |
+| What | Price | Feels like |
 | --- | --- | --- |
-| the start | Jeep | the all-rounder |
-| the start | All-round tyres | good at everything, a bit |
-| 450 m | Mud tyres | hold in mud and wet banks; slower on wood and stone |
-| 1050 m | Buggy | light and quick, flies far, tips easily |
-| 1950 m | Smooth tyres | the fastest, on bridges, trunks and stone; slide in mud |
-| 3300 m | Motorbike | best for flips, hardest to land |
-| 5100 m | Balloon tyres | soft landings, good in water; slow to speed up |
-| 7500 m | Monster truck | slow and steady, climbs anything, a deep engine |
+| Buggy | 80 | light and quick, flies far, tips easily |
+| Motorbike | 160 | best for flips, hardest to land |
+| Monster truck | 300 | slow and steady, climbs anything, a deep engine |
+| Mud tyres | 30 | hold in mud and on wet banks; slower on wood and stone |
+| Smooth tyres | 45 | the fastest, on bridges, trunks and stone; slide in mud |
+| Balloon tyres | 60 | soft landings, good in water; slow to speed up |
+| Long springs | 50 | it bounces less and tips over less often |
+| Big engine | 120 | pulls harder and goes about a tenth faster, with a deeper sound and a scoop |
+| Paint: Leaf green, Sky blue | 10 each | |
+| Paint: Zebra, Ladybird, Tiger, Macaw | 30, 40, 60, 100 | on every vehicle |
 
-A tap on the standing vehicle changes to the next one you have, a tap on a wheel to the next tyres. Once
-there's something to change, the sign has a small car and a small wheel that do the same while driving.
+- Everything together is 1095 coins, less than a diamond pickaxe. The usual income is 50 to 160 a day.
+- Whatever's new is on the next time you drive. The sign has a small picture for everything there is to
+  change (a car, a wheel, a brush, an engine, a spring), and a tap on the standing vehicle or on a wheel
+  does the same.
+- The list is `blip_core::parts`: id, name, price, what it changes. Ids never change. What a part does is
+  in `jungle/cars.rs`, what it looks like in `jungle/garage.rs`. `garage::pictures()` paints every part
+  by itself at a small size, and the shop shows those.
+- They're in the same `owned` list as everything else that's been bought. Blip starts the game with
+  `--have jungle-buggy,jungle-mud`, and the game remembers what's chosen in its `--keep` line. Buddies
+  don't get to see them, and they can't be swapped.
 
 ### The track
 
@@ -70,7 +81,7 @@ there's something to change, the sign has a small car and a small wheel that do 
 
 - Ten bananas are a coin. Tricks pay through the shared celebration: see the table in
   [coins.md](../coins.md), and its rules (40 coins an hour for all games together).
-- `--keep` remembers the track, the distance, the vehicle, the tyres, the bananas and the sound switch.
+- `--keep` remembers the track, the distance, what's chosen, the bananas and the sound switch.
 - Buddies see how many kilometres you got.
 
 ### Engine sound
@@ -86,6 +97,7 @@ there's something to change, the sign has a small car and a small wheel that do 
 ## Testing it
 
 The switches are at the top of `jungle/main.rs`. `cargo test --release -p blip-app --bin blip-jungle`
-drives a few dozen stretches; with `hundreds -- --ignored --nocapture` it's 320 of them with every vehicle
-on every kind of tyres. `engine_wav` (also ignored, needs `BLIP_SHOT=<folder>`) writes each engine to a
-sound file.
+drives a few dozen stretches; with `hundreds -- --ignored --nocapture` it's 320 of them with every
+vehicle on every kind of tyres, with the big engine and with the long springs. `engine_wav` (also
+ignored, needs `BLIP_SHOT=<folder>`) writes each engine to a sound file. On every push GitHub runs the
+tests on Windows and on a Mac, and lets the game drive itself there.

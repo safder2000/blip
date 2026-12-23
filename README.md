@@ -46,10 +46,10 @@ pet off the edges of the screen into the portal.
 
 ![Hoops: the pet is slung backwards off the wall and goes up through the hoop from below](assets/hoops.gif)
 
-**Jungle drive**: a jeep, a low strip of jungle along the bottom of the screen, and no end to it. Drive
-far enough and there are other vehicles and tyres to find.
+**Jungle drive**: a jeep, a low strip of jungle along the bottom of the screen, and no end to it. A
+buggy, a motorbike, a monster truck, tyres and paint are in the shop.
 
-![Jungle drive: the pet hops into a jeep, finds a buggy by the way, turns a backflip on a motorbike and drives through some ruins](assets/jungle.gif)
+![Jungle drive: the pet hops into a striped jeep, changes to other paint and to a buggy, turns a backflip on a motorbike and drives a monster truck through some ruins](assets/jungle.gif)
 
 Pets on the same network find each other automatically. To reach teammates elsewhere, paste a
 server's invite link in Settings → Office → Online server. To host your own server, see [SERVER.md](SERVER.md).

@@ -65,3 +65,28 @@ jobs:
           Start-Sleep 8
           if ($p.HasExited) { Write-Error "blip.exe exited with $($p.ExitCode)"; exit 1 }
           "still running after 8 s"; Stop-Process -Id $p.Id
+      - name: Jungle drive's tests
+        working-directory: rust
+        run: cargo test --release -p blip-app --bin blip-jungle
+      - name: Jungle drive drives itself, plain and with everything on (Mac)
+        if: runner.os == 'macOS'
+        working-directory: rust
+        run: |
+          for on in "--car 0" "--have all --car 3 --tyre 3 --paint 5 --engine --springs"; do
+            BLIP_LOG=jungle.log ./target/release/blip-jungle --auto --seconds 20 --seed 7 --from 900 --coins-left 40 --coins-hour 40 --sound 5 $on > jungle.txt & pid=$!
+            for i in $(seq 60); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            if kill -0 $pid 2>/dev/null; then echo "it didn't end"; cat jungle.log; kill $pid; exit 1; fi
+            wait $pid; cat jungle.txt jungle.log; grep -q '"score":' jungle.txt; grep -q '"keep":' jungle.txt
+          done
+      - name: Jungle drive drives itself, plain and with everything on (Windows)
+        if: runner.os == 'Windows'
+        working-directory: rust
+        shell: pwsh
+        run: |
+          $env:BLIP_LOG = "jungle.log"
+          foreach ($on in "--car 0", "--have all --car 3 --tyre 3 --paint 5 --engine --springs") {
+            $p = Start-Process ".\target\release\blip-jungle.exe" -ArgumentList "--auto --seconds 20 --seed 7 --from 900 --coins-left 40 --coins-hour 40 --sound 5 $on" -PassThru -RedirectStandardOutput "jungle.txt"
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); Get-Content "jungle.log"; Write-Error "it didn't end"; exit 1 }
+            Get-Content "jungle.txt", "jungle.log"
+            if (-not (Select-String -Quiet '"score":' "jungle.txt")) { Write-Error "it ended early"; exit 1 }
+          }

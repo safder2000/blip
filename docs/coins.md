@@ -219,8 +219,7 @@ same as in Hoops. Levels only go forwards, so a first try can't be had twice.
 **Jungle drive** (15 coins). A strip of jungle grows out of the taskbar, a quarter to a third of the
 screen high, and the pet drives through it. Hold the mouse button for gas, let go to roll out; in the
 air gas lifts the nose and letting go drops it. The rest of the screen stays free. The track makes itself
-up and never ends; vehicles and tyres stand by the way, further and further on, and a tap on the car or
-on a wheel changes them. Right-click or the x on the sign stops, and next time it goes on where it
+up and never ends. It comes with a jeep; more is in the shop (below). Right-click or the x on the sign stops, and next time it goes on where it
 stopped. Buddies see how many kilometres you got. More in `docs/jungle-drive/concept.md`; it's its own
 small program (`blip-jungle`).
 
@@ -234,6 +233,22 @@ small program (`blip-jungle`).
 
 A trick only counts once it's back on its wheels. The best one counts, plus 1 when there's more than one
 ("FLIP + AIR x4"). A test (`jungle/tricks.rs`) has a simulated driver do each of them.
+
+Whoever has the game finds more for it in the shop. Nothing of it is needed to get through the track.
+
+| For Jungle drive | Kind | Price |
+| --- | --- | --- |
+| Buggy, Motorbike, Monster truck | vehicle | 80, 160, 300 |
+| Mud, Smooth, Balloon tyres | tyres | 30, 45, 60 |
+| Long springs | built in | 50 |
+| Big engine | built in | 120 |
+| Leaf green, Sky blue | paint | 10 |
+| Zebra, Ladybird, Tiger, Macaw | paint | 30, 40, 60, 100 |
+
+The list is `blip_core::parts`, apart from the shop's other items: parts can't be worn or swapped, and
+buddies aren't sent them (a Blip reads 16 ids of what a buddy owns, and hats could drop off the end).
+They're kept in the same `owned` list; an older Blip that finds them there leaves them alone. An id that
+has been released never changes.
 
 ### What games pay
 
