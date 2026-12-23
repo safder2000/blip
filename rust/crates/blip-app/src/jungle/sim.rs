@@ -458,6 +458,15 @@ impl Sim {
         }
     }
 
+    /// What there is to hear of the engine: its revs a minute, and how hard it works (0..1). The
+    /// top gear is a long one, so it can stay in it for minutes without screaming.
+    pub fn heard(&self) -> (f64, f64) {
+        let (e, car) = (&self.engine, self.spec());
+        let rpm = if e.gear + 1 == car.gears.len() { (e.rpm * 0.78).max(car.idle) } else { e.rpm };
+        let work = e.gas * (0.3 + 0.7 * strength(e.rpm / car.red));
+        (rpm, if e.shifting > 0.0 { work * 0.25 } else { work })
+    }
+
     /// The engine, clutch and gearbox for a step. How hard the wheels are turned.
     fn drive(&mut self, gas: bool) -> f64 {
         const H: f64 = STEP;
@@ -471,6 +480,7 @@ impl Sim {
         let most = car.pull * r / ratio(0);
         let slip = self.wheels.iter().zip(car.drive).filter(|w| w.1 > 0.0 && w.0.on.is_some()).map(|w| w.0.slip.abs()).fold(0.0, f64::max);
         let grounded = self.grounded();
+        let going = self.speed();
         // (what it takes to keep going up here)
         let uphill = GRAVITY * self.a.sin().max(0.0) * 1.12 + 12.0;
         let e = &mut self.engine;
@@ -487,7 +497,7 @@ impl Sim {
                 let k = v / car.gears[g];
                 car.pull * car.gears[0] / car.gears[g] * strength(k)
             };
-            if gas && e.gear + 1 < car.gears.len() && rev > 0.93 * red && slip < 30.0 && next(e.gear + 1) > uphill {
+            if gas && e.gear + 1 < car.gears.len() && rev > 0.93 * red && slip < 30.0 && going > 0.8 * car.gears[e.gear] && next(e.gear + 1) > uphill {
                 e.gear += 1;
                 (e.shifting, e.since) = (car.shift, 0.0);
             } else if e.gear > 0 && v < car.gears[e.gear - 1] * if gas { 0.66 } else { 0.5 } {
@@ -505,6 +515,10 @@ impl Sim {
         let flywheel = most * 0.42 / red;
         rev += torque / flywheel * H;
         // the clutch: bites as the revs come up, and lets go while a gear is changed
+        if shifting {
+            // (and the engine comes down, or up, to what the next one needs)
+            rev += ((turning * ratio(e.gear)).clamp(idle, red) - rev) * (1.0 - (-3.2 * H / car.shift).exp());
+        }
         let bite = if shifting { 0.0 } else { ((rev - idle * 0.95) / (idle * 0.7)).clamp(0.0, 1.0) };
         let g = ratio(e.gear);
         let apart = rev - turning * g;

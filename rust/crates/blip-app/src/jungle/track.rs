@@ -401,6 +401,16 @@ impl Leg {
         Leg::of(seed, n, attempt, b, d, None)
     }
 
+    /// Nothing but level ground (for tests).
+    #[cfg(test)]
+    pub fn level(n: u32) -> Leg {
+        let mut l = Leg::make(1, 0, 0);
+        l.h.fill(24.0);
+        l.soil.fill(24.0);
+        l.g.fill(Ground::Dirt);
+        Leg { n, x0: n as f64 * LEG, pieces: vec![], waters: vec![], fruit: vec![], ..l }
+    }
+
     /// The same with only one kind of piece in it (for tests), as hard as you like.
     pub fn of(seed: u64, n: u32, attempt: u32, b: Biome, d: f64, only: Option<Kind>) -> Leg {
         let mut r = mixed(seed, ((n as u64) << 12) + attempt as u64);

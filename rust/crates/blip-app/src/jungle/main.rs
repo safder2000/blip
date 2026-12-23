@@ -21,6 +21,7 @@
 //! Prints a line of JSON for every single coin, {"coin":1}; {"keep":"..."} whenever it has got
 //! further (`kept`), which Blip hands back the next time; and one when it ends:
 //! {"score":N,"shots":M,"x":X,"y":Y} (N: how far, in kilometres; where the pet is).
+//! `--sound N` is Blip's volume (`games::sound`); without it there's no sound.
 //! For tests: `--auto` drives by itself and `--flat` with the pedal down all the time, `--seconds N`
 //! stops after that long, `--seed N` is a certain jungle, `--from N` starts at metre N, `--car N` and
 //! `--tyre N` whether found or not, `--mouse "2,300,90,1;3,300,90,0"` moves a pretend mouse (at 2 s
@@ -44,8 +45,10 @@ mod art;
 mod cars;
 mod draw;
 mod driver;
+mod engine;
 mod garage;
 mod kept;
+mod noises;
 mod place;
 mod sign;
 mod sim;
@@ -65,6 +68,7 @@ use blip_ui::Canvas;
 use draw::{colours, Bit, Bits, Scene, View};
 use driver::Style;
 use games::fx::Show;
+use games::sound::Sound;
 use games::{pay, say, Flags, Pet};
 use kept::{Find, Kept, FINDS};
 use overlay::Overlay;
@@ -93,6 +97,8 @@ const HOP: f64 = 0.5;
 const ROLL: f64 = 0.75;
 /// a press on the standing vehicle shorter than this is a tap, not gas
 const TAP: f64 = 0.2;
+/// standing about for this long, the engine goes off; the next bit of gas starts it again
+const IDLE: f64 = 5.0;
 /// the vehicle's place across the strip
 const AHEAD: f64 = 0.3;
 
@@ -178,6 +184,9 @@ struct Game {
     shown: u64,
     tipped: u32,
     grab: (f64, f64),
+    sound: Sound,
+    /// when it last bumped and splashed, and the plank it was on
+    bumped: (f64, f64, i64),
 
     // ---- the pet outside
     px: f64,
@@ -237,6 +246,7 @@ impl Game {
         let home = screens[place::nearest(&screens, at.0, at.1)];
         let small = |clicks: bool| Overlay::new(el, 10, 10, home.work.left as i32, home.work.top as i32, clicks);
         let strip = place::strip(&home);
+        let sound = Sound::new(f, kept.mute);
         let mut g = Game {
             pet: Pet::from(f),
             size: f.size(),
@@ -285,6 +295,8 @@ impl Game {
             shown: 0,
             tipped: 0,
             grab: (0.0, 0.0),
+            sound,
+            bumped: (0.0, 0.0, 0),
             px: at.0.clamp(home.work.left + 20.0, home.work.right - 20.0),
             dir: 1,
             frame: 0,
@@ -501,6 +513,7 @@ impl Game {
         if self.phase != Phase::Moving {
             self.drive(now, dt);
         }
+        self.hum(now);
         self.look_ahead(dt);
         self.bits.step(dt, &self.track);
         if self.show.as_ref().is_some_and(|s| s.over(now)) {
@@ -513,6 +526,14 @@ impl Game {
         }
         self.draw(now);
         self.draw_pet(now);
+    }
+
+    /// The engine: running while the pet's at the wheel, off when it's been standing about for a while.
+    fn hum(&mut self, now: f64) {
+        let quiet = if self.gas || self.sim.speed() > 3.0 { 0.0 } else { ((now - self.lively - IDLE) / 1.5).clamp(0.0, 1.0) };
+        let on = self.phase == Phase::Driving && quiet < 1.0;
+        let (rpm, work) = self.sim.heard();
+        self.sound.own(engine::Engine::start, on.then(|| engine::how(self.sim.car, rpm, work, 1.0 - quiet)));
     }
 
     /// Gas?
@@ -571,6 +592,21 @@ impl Game {
             }
         }
         self.throw(dt, thud, splash, gear);
+        if self.phase == Phase::Driving {
+            if thud > 62.0 && now - self.bumped.0 > 0.25 {
+                self.bumped.0 = now;
+                self.sound.play("thud", &noises::thud(((thud - 62.0) / 120.0).min(1.0) as f32));
+            }
+            if splash > 24.0 && now - self.bumped.1 > 0.3 {
+                self.bumped.1 = now;
+                self.sound.play("splash", &noises::splash((splash / 190.0).min(1.0) as f32));
+            }
+            let plank = (self.sim.wheels[1].at.0 / 9.0).floor() as i64;
+            if self.sim.wheels[1].on == Some(track::Ground::Wood) && plank != self.bumped.2 {
+                self.sound.play("plank", &noises::plank(plank));
+            }
+            self.bumped.2 = plank;
+        }
         // the pet's body follows late
         let (ax, ay) = if dt > 0.0 { ((self.sim.vx - self.was.0) / dt, (self.sim.vy - self.was.1) / dt) } else { (0.0, 0.0) };
         self.was = (self.sim.vx, self.sim.vy);
@@ -667,7 +703,9 @@ impl Game {
                 self.bits.add(Bit { x: at.0, y: at.1, vx: a.cos() * 38.0 + self.sim.vx * 0.5, vy: a.sin() * 38.0, age: 0.0, life: 0.32, c: if k % 2 == 0 { 0xffec85 } else { 0xf7c92f }, size: 1.0, falls: 0.0, puffs: false });
             }
             self.kept.bananas += 1;
-            if self.kept.bananas >= BUNCH {
+            if self.kept.bananas < BUNCH {
+                self.sound.play("banana", &noises::banana(self.kept.bananas));
+            } else {
                 self.kept.bananas = 0;
                 self.reward(&Reward::of(&[]), at, now);
                 self.keep();
@@ -685,6 +723,7 @@ impl Game {
         let coins = pay(&mut self.purse, r.times);
         self.paid += coins;
         log(&format!("{} x{} (+{coins}, {} in all) at {:.0} m", if r.name().is_empty() { "bananas".into() } else { r.name() }, r.times, self.paid, self.sim.x / METRE));
+        self.sound.play("paid", &noises::paid(r.times));
         // (a bunch of bananas doesn't push a trick's celebration away)
         if self.show.as_ref().is_some_and(|s| s.times > r.times && now - s.t0 < 1.0) {
             return;
@@ -699,13 +738,22 @@ impl Game {
     fn found(&mut self, f: Find, now: f64) {
         log(&format!("found {f:?}"));
         self.place_finds();
+        self.sound.play("found", &noises::found());
         match f {
-            Find::Car(c) => self.change(c, self.kept.tyre, now),
-            Find::Tyre(t) => self.change(self.kept.car, t, now),
+            Find::Car(c) => self.put_on(c, self.kept.tyre, now),
+            Find::Tyre(t) => self.put_on(self.kept.car, t, now),
         }
     }
 
+    /// Asked for on the sign or by a tap.
     fn change(&mut self, car: usize, tyre: usize, now: f64) {
+        if (car, tyre) != (self.sim.car, self.sim.tyre) {
+            self.sound.play("swap", &noises::swap());
+            self.put_on(car, tyre, now);
+        }
+    }
+
+    fn put_on(&mut self, car: usize, tyre: usize, now: f64) {
         if (car, tyre) == (self.sim.car, self.sim.tyre) {
             return;
         }
@@ -721,6 +769,7 @@ impl Game {
     /// Over it went: the pet tumbles out.
     fn tip(&mut self, now: f64) {
         self.tipped += 1;
+        self.sound.play("tumble", &noises::tumble());
         let head = self.sim.at(self.sim.spec().seat);
         self.ball = (head.0, head.1 + 4.0, self.sim.vx * 0.55 + 14.0, 62.0 + self.sim.vy.max(0.0) * 0.3, 0.0);
         self.fails = if (self.sim.x - self.fails.0).abs() < 130.0 { (self.fails.0, self.fails.1 + 1) } else { (self.sim.x, 1) };
@@ -783,6 +832,7 @@ impl Game {
             Some(Button::Close) => return self.stop(now),
             Some(Button::Sound) => {
                 self.kept.mute = !self.kept.mute;
+                self.sound.mute(self.kept.mute);
                 return self.keep();
             }
             Some(Button::Car) => return if self.phase == Phase::Driving { self.change(self.kept.next_car(), self.kept.tyre, now) },
@@ -889,7 +939,8 @@ impl Game {
             bump: self.show.as_ref().is_some_and(|s| s.bump(now)),
             cars: self.kept.next_car() != self.kept.car,
             tyres: self.kept.next_tyre() != self.kept.tyre,
-            mute: None,
+            // (nothing to switch when Blip itself is silent)
+            mute: (!self.sound.blip_silent()).then_some(self.kept.mute),
         };
         let over = self.button();
         self.sign.paint(&says, over, &self.scene);
@@ -1036,6 +1087,7 @@ impl ApplicationHandler for Runner {
             if g.done {
                 if !std::mem::replace(&mut self.reported, true) {
                     say(&format!("{{\"score\":{},\"shots\":{},\"x\":{:.0},\"y\":{:.0}}}", g.kept.far / 1000, 1 + g.tipped, g.px, g.home.work.bottom - 2.0));
+                    g.sound.done();
                 }
                 el.exit();
                 return;

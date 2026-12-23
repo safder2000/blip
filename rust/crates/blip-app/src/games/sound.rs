@@ -8,6 +8,8 @@
 //!     // sound now, it glides there; None stops it. Each of the [`SLOTS`] is its own sound.
 //!     sound.run(0, Some(Drone { shape: Shape::Soft(3.0), hz: 60.0 + 80.0 * speed, level: 0.2, cut: 700.0 }));
 //!
+//! A game can also bring a running sound of its own making, sample by sample ([`Machine`], `own`).
+//!
 //! Whether anything is heard is up to Blip: it starts the game with `--sound N` (its volume, 0 when
 //! its sound is off, or on Do-not-disturb, or in a call) and says so on stdin when that changes in
 //! the middle of a game (`blip_core::games::sound_line`). A game may have its own switch on top
@@ -93,6 +95,16 @@ pub struct Drone {
     pub cut: f32,
 }
 
+/// A running sound a game makes itself, sample by sample. What the numbers mean is up to the game.
+pub trait Machine: Send {
+    /// how it should sound from now on; None: die away
+    fn set(&mut self, how: Option<How>);
+    fn next(&mut self, rate: f32) -> f32;
+    /// it has died away
+    fn over(&self) -> bool;
+}
+pub type How = [f32; 4];
+
 /// Running sounds at a time.
 pub const SLOTS: usize = 4;
 /// Notes at a time: beyond that the oldest ones go.
@@ -174,6 +186,7 @@ struct Running {
 enum Cmd {
     Play(Vec<Note>),
     Run(usize, Option<Drone>),
+    Own(fn() -> Box<dyn Machine>, Option<How>),
     /// how loud it all is from now on (0: be quiet, and forget what was playing)
     Loud(f32),
 }
@@ -183,6 +196,7 @@ struct Mixer {
     rate: f32,
     voices: Vec<Voice>,
     running: [Option<Running>; SLOTS],
+    own: Option<Box<dyn Machine>>,
     amp: f32,
     want: f32,
     noise: u32,
@@ -190,7 +204,7 @@ struct Mixer {
 
 impl Mixer {
     fn new(rate: f32) -> Mixer {
-        Mixer { rate, voices: Vec::with_capacity(MOST + 8), running: Default::default(), amp: 0.0, want: 0.0, noise: 0x2545_f491 }
+        Mixer { rate, voices: Vec::with_capacity(MOST + 8), running: Default::default(), own: None, amp: 0.0, want: 0.0, noise: 0x2545_f491 }
     }
 
     fn apply(&mut self, cmd: Cmd) {
@@ -209,6 +223,11 @@ impl Mixer {
                     r.want.level = 0.0;
                 }
             }
+            Cmd::Own(make, how) => {
+                if how.is_some() || self.own.is_some() {
+                    self.own.get_or_insert_with(make).set(how);
+                }
+            }
             Cmd::Loud(amp) => {
                 if self.quiet() {
                     self.amp = amp; // (nothing to fade)
@@ -220,12 +239,13 @@ impl Mixer {
 
     /// Nothing to hear, now or in a moment.
     fn quiet(&self) -> bool {
-        self.voices.is_empty() && self.running.iter().all(Option::is_none)
+        self.voices.is_empty() && self.running.iter().all(Option::is_none) && self.own.is_none()
     }
 
     fn hush(&mut self) {
         self.voices.clear();
         self.running = Default::default();
+        self.own = None;
         self.amp = self.want;
     }
 
@@ -243,6 +263,12 @@ impl Mixer {
             x += r.osc.next(r.want.shape, r.now.hz, r.now.cut, rate, noise) * r.now.level;
             if r.want.level <= 0.0 && r.now.level < 0.0005 {
                 *slot = None;
+            }
+        }
+        if let Some(o) = &mut self.own {
+            x += o.next(rate);
+            if o.over() {
+                self.own = None;
             }
         }
         self.amp += (self.want - self.amp) * (1.0 - (-1.0 / (FADE * rate)).exp());
@@ -307,6 +333,7 @@ pub struct Sound {
     rng: Rng,
     /// which slots run now
     runs: [bool; SLOTS],
+    owns: bool,
 }
 
 impl Sound {
@@ -333,7 +360,7 @@ impl Sound {
         let says = Arc::new(Says { blip: AtomicU32::new(0), mute: AtomicBool::new(mute) });
         says.hear(volume);
         out.send("loud", Cmd::Loud(says.loud()));
-        Sound { says, out, rng: Rng::new(), runs: [false; SLOTS] }
+        Sound { says, out, rng: Rng::new(), runs: [false; SLOTS], owns: false }
     }
 
     /// Nothing is heard now, because of Blip or the game's own switch.
@@ -351,6 +378,7 @@ impl Sound {
         self.says.mute.store(mute, Ordering::Relaxed);
         self.out.send("loud", Cmd::Loud(self.says.loud()));
         self.runs = [false; SLOTS];
+        self.owns = false;
     }
 
     /// Play these notes together, never quite the same twice.
@@ -369,6 +397,15 @@ impl Sound {
         let ran = std::mem::replace(&mut self.runs[slot], how.is_some());
         if ran || how.is_some() {
             self.out.send("run", Cmd::Run(slot, how));
+        }
+    }
+
+    /// Keep the game's own sound running (`make` starts it), like this from now on. None: it dies away.
+    pub fn own(&mut self, make: fn() -> Box<dyn Machine>, how: Option<How>) {
+        let how = how.filter(|_| !self.silent());
+        let ran = std::mem::replace(&mut self.owns, how.is_some());
+        if ran || how.is_some() {
+            self.out.send("own", Cmd::Own(make, how));
         }
     }
 
@@ -458,7 +495,7 @@ fn speakers(rx: Receiver<Cmd>) {
         match cmd {
             Ok(cmd) => {
                 // (a running sound can wait the few ms this takes, a short one can't)
-                let idle = resting || matches!(cmd, Cmd::Run(..)) && checked.elapsed() > LOOK;
+                let idle = resting || matches!(cmd, Cmd::Run(..) | Cmd::Own(..)) && checked.elapsed() > LOOK;
                 {
                     let mut m = lock(&mixer);
                     m.apply(cmd);
@@ -532,7 +569,7 @@ impl Tape {
             match cmd {
                 Cmd::Play(n) => list += &format!("{t:.4} {film:.4} {name} {:.0}\n", n.first().map_or(0.0, |n| n.from)),
                 Cmd::Loud(a) => list += &format!("{t:.4} {film:.4} loud {a:.4}\n"),
-                Cmd::Run(..) => {}
+                Cmd::Run(..) | Cmd::Own(..) => {}
             }
         }
         let len = self.t0.elapsed().as_secs_f64();
@@ -560,7 +597,7 @@ fn render(cmds: impl Iterator<Item = (f64, Cmd)>, secs: f64) -> Vec<f32> {
     out
 }
 
-fn wav(pcm: &[f32]) -> Vec<u8> {
+pub fn wav(pcm: &[f32]) -> Vec<u8> {
     let n = pcm.len() as u32 * 2;
     let mut b = Vec::with_capacity(44 + n as usize);
     b.extend(b"RIFF");
@@ -596,6 +633,11 @@ pub mod tests {
     pub fn heard(notes: &[Note]) -> Vec<f32> {
         let secs = notes.iter().map(|n| n.wait + n.secs).fold(0.0, f32::max) as f64 + 0.05;
         render([(0.0, Cmd::Loud(amplitude(60.0))), (0.01, Cmd::Play(notes.to_vec()))].into_iter(), secs)
+    }
+
+    /// A game's own sound, told these things at these times, with Blip's volume at 60.
+    pub fn machine(make: fn() -> Box<dyn Machine>, says: &[(f64, Option<How>)], secs: f64) -> Vec<f32> {
+        render(std::iter::once((0.0, Cmd::Loud(amplitude(60.0)))).chain(says.iter().map(|(t, how)| (*t, Cmd::Own(make, *how)))), secs)
     }
 
     fn peak(pcm: &[f32]) -> f32 {
