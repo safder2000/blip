@@ -63,15 +63,15 @@ a Mac, where screen capture isn't allowed); `BLIP_LOG=<file>` writes a small eve
 `BLIP_NO_AUDIO=1` / `BLIP_FAKE_MIC=1` test calls without sound devices; `BLIP_UDP_PORT` /
 `BLIP_TCP_PORT` move the office network ports.
 
-Games (`blip-hoops`, `blip-plasma`, `blip-jungle`): each also runs on its own, without Blip (coins are then only
-shown): `blip-plasma --coins-left 40 --coins-hour 40`. `BLIP_HOOPS=<path>` / `BLIP_PLASMA=<path>` / `BLIP_JUNGLE=<path>` has
-Blip play a local build, `BLIP_HOOPS_ARGS="--auto --shots 5"` plays by itself (`--tricks
-bank,below,plain` goes for those shots), and so does `BLIP_PLASMA_ARGS="--auto --level 9 --miss 1"`
-(all its test switches are at the top of `plasma/main.rs`). `BLIP_FILM=<folder>` keeps every picture a
-game shows, and `python rust/tools/film.py <folder> out.gif` makes a GIF of them (nothing else on the
-screen is in it). `--sound 60` turns a game's sound on when it runs without Blip, and
-`BLIP_WAV=<file.wav>` writes the sound to that file instead of playing it, with what was played when
-next to it as `.txt`.
+Games (`blip-hoops`, `blip-plasma`, `blip-jungle`): each also runs on its own, without Blip (coins
+are then only shown): `blip-plasma --coins-left 40 --coins-hour 40`. `BLIP_HOOPS=<path>` /
+`BLIP_PLASMA=<path>` / `BLIP_JUNGLE=<path>` has Blip play a local build, `BLIP_HOOPS_ARGS="--auto
+--shots 5"` plays by itself (`--tricks bank,below,plain` goes for those shots), and so does
+`BLIP_PLASMA_ARGS="--auto --level 9 --miss 1"` (all its test switches are at the top of
+`plasma/main.rs`). `BLIP_FILM=<folder>` keeps every picture a game shows, and `python
+rust/tools/film.py <folder> out.gif` makes a GIF of them (nothing else on the screen is in it).
+`--sound 60` turns a game's sound on when it runs without Blip, and `BLIP_WAV=<file.wav>` writes the
+sound to that file instead of playing it, with what was played when next to it as `.txt`.
 
 How often each Hoops trick shot happens: `cargo test --release -p blip-app --bin blip-hoops study --
 --ignored --nocapture`. Plasma's levels: the same with `--bin blip-plasma` and `ways` (how each can be
