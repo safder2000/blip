@@ -76,6 +76,50 @@ pub fn coin(cv: &mut Canvas, cx: i32, cy: i32, p: i32, turn: f64) {
     }
 }
 
+/// A pet vanishing, or popping up: how long its puff of magic lasts.
+pub const POOF: f64 = 0.42;
+
+/// The puff, `t` seconds after it went (or came): a blink of light, a ring and a handful of stars
+/// flying out and twinkling away. (cx, cy): the pet's middle on the canvas.
+pub fn poof(cv: &mut Canvas, cx: f64, cy: f64, p: i32, t: f64) {
+    if !(0.0..POOF).contains(&t) {
+        return;
+    }
+    let (k, pf) = (t / POOF, p as f64);
+    let out = 1.0 - (1.0 - k).powi(3);
+    let dot = |cv: &mut Canvas, x: f64, y: f64, c: u32, a: f64| {
+        let (x, y) = ((cx + x * pf) as i32 - p / 2, (cy + y * pf) as i32 - p / 2);
+        fill(cv, x, y, x + p, y + p, c, (a.clamp(0.0, 1.0) * 255.0) as u32);
+    };
+    // where the pet was: light, closing up
+    if t < 0.1 {
+        let r = (7.5 * (1.0 - t / 0.1)).ceil() as i32;
+        for y in -r..=r {
+            let w = ((r * r - y * y) as f64).sqrt() as i32;
+            let (x, y) = (cx as i32, cy as i32 + y * p);
+            fill(cv, x - w * p, y - p / 2, x + w * p, y - p / 2 + p, 0xffffff, 235);
+        }
+    }
+    let ring = 4.0 + 9.5 * out;
+    for i in 0..26 {
+        let a = i as f64 / 26.0 * std::f64::consts::TAU;
+        dot(cv, a.cos() * ring, a.sin() * ring, mix(0xffffff, 0xc86bff, (k * 2.0).min(1.0)), 1.0 - k * 1.2);
+    }
+    for i in 0..9 {
+        let a = i as f64 / 9.0 * std::f64::consts::TAU + 0.5;
+        let far = 5.0 + if i % 2 == 0 { 9.5 } else { 6.0 } * out;
+        let (x, y) = (a.cos() * far, a.sin() * far - 1.5 * k);
+        let c = [0xffe27a, 0xc86bff, 0x5ee0ff][i % 3];
+        dot(cv, x, y, 0xffffff, 1.3 - k);
+        // a star: its four points come and go
+        if (t * 22.0 + i as f64 * 1.7).sin() > -0.3 {
+            for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                dot(cv, x + dx, y + dy, c, 1.15 - k);
+            }
+        }
+    }
+}
+
 /// A shot worth more than one: from the moment it goes in until the last coin is counted.
 pub struct Show {
     pub t0: f64,
@@ -258,6 +302,16 @@ mod tests {
             assert_eq!(s.arrived(t), n);
             assert!((0..n).all(|i| s.coin_at(i, t - 10.0).is_none()), "none left in the air");
         }
+    }
+
+    #[test]
+    fn a_poof_is_over_in_time() {
+        let mut cv = Canvas::new(170, 170);
+        poof(&mut cv, 85.0, 85.0, 5, 0.05);
+        assert!(cv.px[85 * 170 + 85] >> 24 > 200, "a blink of light where it was");
+        let mut cv = Canvas::new(170, 170);
+        poof(&mut cv, 85.0, 85.0, 5, POOF);
+        assert!(cv.px.iter().all(|p| *p == 0), "nothing left");
     }
 
     #[test]

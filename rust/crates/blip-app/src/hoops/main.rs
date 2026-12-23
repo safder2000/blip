@@ -1,9 +1,9 @@
 //! Hoops: a little add-on game for Blip, downloaded only by people who get it in the shop.
 //! The pet walks over to a slingshot standing on the ground at the left of the screen, hops in
 //! and curls into its ball; pull it back, let go, and get it through a hoop hanging on the right
-//! edge. Wherever it lands it gets up and makes its own way back to the slingshot. No end: play
-//! until you stop (right-click, or the little x by the score). Drag the slingshot by its wood to
-//! take the game to another screen.
+//! edge. When the shot is over it vanishes and pops up in the slingshot (once in a while it makes its
+//! own way back). No end: play until you stop (right-click, or the little x by the score). Drag the
+//! slingshot by its wood to take the game to another screen.
 //!
 //! A basket pays 1 coin, a trick shot more (`sim::tricks`, `blip_core::games`), with its name,
 //! its multiplier and more of a show the higher that is. An ordinary basket stays quiet.
@@ -15,7 +15,8 @@
 //! {"score":N,"shots":M,"x":X,"y":Y} (where the pet is, for Blip to put its pet back there).
 //! `--auto` plays by itself (tests); `--shots N` stops after N shots; `--move-to X,Y` (with
 //! --auto) takes the game to the screen at X,Y after the second shot; `--tricks bank,below` has it
-//! go for those tricks in turn.
+//! go for those tricks in turn; `--press` presses on the pet once it has landed; `--routines 1,3` has it
+//! run back every time, in those ways.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![allow(dead_code)]
@@ -69,6 +70,10 @@ fn power_color(k: f64) -> u32 {
 }
 /// a hoop this far up (of the highest one) is a corner hoop: about one in ten, with a gold rim
 const CORNER_UP: f64 = 0.9;
+/// after a shot the pet is back in the slingshot by magic: gone for this long
+const SNAP: f64 = 0.12;
+/// but once in so many shots it runs back (never twice in a row)
+const RUNS: f64 = 1.0 / 12.0;
 /// rows of room above the pet's grid in its window (ears, stars, cheer hops)
 const HEAD: i32 = 10;
 
@@ -86,8 +91,8 @@ struct Args {
     tricks: Vec<String>,
     /// the slingshot's power setting, 0..1 (remembered by Blip between games)
     power: f64,
-    /// tests: pick the pet up after it lands (first time: drop it on the ground; then: on the sling)
-    carry: bool,
+    /// tests: press on the pet as soon as it has touched the ground
+    press: bool,
 }
 
 fn args(f: &Flags) -> Args {
@@ -101,7 +106,7 @@ fn args(f: &Flags) -> Args {
         routines: f.list("routines").iter().filter_map(|x| x.parse().ok()).collect(),
         tricks: f.list("tricks"),
         power: f.num("power").unwrap_or(0.5).clamp(0.0, 1.0),
-        carry: f.has("carry"),
+        press: f.has("press"),
     }
 }
 
@@ -118,10 +123,8 @@ enum Phase {
     Flying,
     /// stopping: hopping down out of the pouch (since)
     Leaving(f64),
-    /// picked up after it landed, held by the mouse at this offset from its feet
-    Carried((f64, f64)),
-    /// let go of somewhere off the slingshot: dropping to the ground
-    Falling,
+    /// vanished, about to pop up in the pouch (since)
+    Snapping(f64),
 }
 
 /// One bit of what the pet does on the ground. Speeds are screen px a second at 100%.
@@ -206,12 +209,14 @@ struct Game {
     adjusting: bool,
     /// the grip, on screen (for grabbing it)
     grip_rect: (f64, f64, f64, f64),
-    /// the ball has touched the ground since it was shot (then it can be picked up)
+    /// the ball has touched the ground since it was shot (then a press brings it back)
     landed: bool,
-    /// the pet's feet height while carried or dropping, and its fall speed
-    py: f64,
-    drop_vy: f64,
-    carries: u32,
+    /// where the pet vanished, and when
+    gone: (f64, (f64, f64)),
+    /// when it popped up in the pouch
+    popped: f64,
+    /// after this shot it'll run back, for once
+    run: bool,
     /// cursor offset into the slingshot's window while dragging it
     grab: (f64, f64),
     // ---- the pet on the ground
@@ -300,9 +305,9 @@ impl Game {
             adjusting: false,
             grip_rect: (0.0, 0.0, 0.0, 0.0),
             landed: false,
-            py: 0.0,
-            drop_vy: 0.0,
-            carries: 0,
+            gone: (-9.0, (0.0, 0.0)),
+            popped: -9.0,
+            run: false,
             grab: (0.0, 0.0),
             px: 0.0,
             dir: -1,
@@ -485,6 +490,9 @@ impl Game {
         for (dx, h) in [(-3, 2), (-2, 3), (2, 3), (3, 2), (4, 1)] {
             let x = fx + dx * p;
             cv.rect(x, floor as i32 - h * p, x + p, floor as i32, 0x4caf50);
+        }
+        if self.in_pouch() {
+            fx::poof(&mut cv, pouch.0, pouch.1, p, now - self.popped);
         }
         self.sling.present(&cv, self.sling_at.0, self.sling_at.1);
         games::film::shot("a-sling", Some(&cv), self.sling_at.0, self.sling_at.1, 1);
@@ -709,10 +717,6 @@ impl Game {
                     (self.pet_sprite("happy", dir, false), x, y + self.sim.r, false, !up && k > 0.9)
                 }
             }
-            Phase::Carried(_) | Phase::Falling => {
-                let wiggle = if (now * 6.0) as i64 % 2 == 0 { -1 } else { 1 };
-                (self.pet_sprite("happy", if self.phase == Phase::Falling { 0 } else { wiggle }, false), self.px, self.py, false, false)
-            }
             Phase::Walking => match self.plan.front().copied() {
                 Some(Step::Roll { .. }) => (self.pet.ball(self.roll_spin, 0.0), self.px, floor + 0.5 * pf, false, false),
                 Some(Step::Pose { mood, face, shake, stars, cheer, .. }) => {
@@ -731,6 +735,16 @@ impl Game {
                 }
                 None => (self.pet_sprite("normal", self.dir, false), self.px, floor, false, false),
             },
+            _ if now - self.gone.0 < fx::POOF => {
+                // (it's in the slingshot, or about to be: only the magic is left)
+                let half = 17 * p;
+                let mut cv = Canvas::new(2 * half, 2 * half);
+                fx::poof(&mut cv, half as f64, half as f64, p, now - self.gone.0);
+                let (x, y) = (self.gone.1 .0 as i32 - half, self.gone.1 .1 as i32 - half);
+                self.pet_win.present(&cv, x, y);
+                games::film::shot("pet", Some(&cv), x, y, 1);
+                return;
+            }
             _ => {
                 self.pet_win.hide();
                 games::film::shot("pet", None, 0, 0, 1);
@@ -883,8 +897,8 @@ impl Game {
         let now = self.now();
         let dt = (now - self.last).clamp(0.0, 0.05);
         self.last = now;
-        if self.move_hoop && (self.show.is_none() || matches!(self.phase, Phase::Ready | Phase::Pulling)) {
-            // the celebration is over (or it's time for the next shot): the hoop goes somewhere new
+        if self.move_hoop && (self.show.is_none() || self.phase == Phase::Pulling) {
+            // the celebration is over (or the next shot has begun): the hoop goes somewhere new
             self.move_hoop = false;
             if let Some(show) = &mut self.show {
                 show.t0 = f64::MIN;
@@ -909,7 +923,7 @@ impl Game {
                     self.moved_once = true;
                     let (w, sc) = platform::work_area_at(to.0, to.1);
                     self.relocate(w, sc, now);
-                } else if self.a.auto && now - self.settled > 0.4 {
+                } else if self.a.auto && now - self.settled > 0.4 && !self.move_hoop {
                     self.auto_shot(now);
                 }
             }
@@ -945,38 +959,27 @@ impl Game {
                             self.squash_until = now + 0.08;
                             self.landed = true;
                         }
-                        Ev::Stop => {
-                            self.landed = true;
-                            self.ball_done(now);
-                        }
+                        Ev::Stop => self.landed = true,
                     }
+                }
+                self.landed |= self.sim.rolling();
+                if self.landed && self.a.press {
+                    self.snap(now);
+                } else if !self.sim.flying {
+                    self.ball_done(now);
+                } else if !self.run && self.sim.over() {
+                    self.snap(now);
+                }
+            }
+            Phase::Snapping(t0) => {
+                if now - t0 >= SNAP {
+                    self.pop_up(now);
                 }
             }
             Phase::Leaving(t0) => {
                 if now - t0 >= 0.5 {
                     self.px = self.stand_x();
                     self.done = true;
-                }
-            }
-            Phase::Carried(off) => {
-                let (mx, my) = platform::cursor();
-                self.px = mx - off.0;
-                self.py = (my - off.1).min(self.work.bottom);
-                if !platform::left_button_down() {
-                    self.drop_pet(now);
-                }
-            }
-            Phase::Falling => {
-                self.drop_vy += 1500.0 * self.s * dt;
-                self.py += self.drop_vy * dt;
-                if self.py >= self.work.bottom {
-                    self.py = self.work.bottom;
-                    self.phase = Phase::Walking;
-                    self.plan = VecDeque::from(vec![pose(0.25, "happy"), walk(480.0, "happy")]);
-                    self.step_t0 = now;
-                    self.goal = None;
-                    self.walked = 0.0;
-                    self.dir = if self.stand_x() < self.px { -1 } else { 1 };
                 }
             }
         }
@@ -989,16 +992,6 @@ impl Game {
                 self.adjusting = false;
                 log(&format!("power {:.2}", self.a.power));
             }
-        }
-        // test: pick it up after it lands
-        if self.a.auto && self.a.carry && self.phase == Phase::Walking && self.shots > self.carries {
-            self.carries += 1;
-            self.py = self.work.bottom;
-            self.phase = Phase::Carried((0.0, 0.0));
-            let (x, y) = if self.carries == 1 { (self.px - 120.0 * self.s, self.work.bottom - 220.0 * self.s) } else { (self.anchor.0, self.anchor.1 + self.sim.r) };
-            self.px = x;
-            self.py = y;
-            self.drop_pet(now);
         }
         // coins reach the label
         let flying = self.coin_fx.as_ref().is_some_and(|c| now - c.t0 < 0.9) as u64 + self.show.as_ref().map_or(0, |s| s.coins - s.arrived(now));
@@ -1013,8 +1006,13 @@ impl Game {
         }
     }
 
-    /// The shot is over: it gets up where it stopped and makes its way back.
+    /// The shot is over. Most of the time the pet is back in the slingshot at once, by magic; once
+    /// in a while it gets up where it is and makes its own way back.
     fn ball_done(&mut self, now: f64) {
+        if !self.run {
+            self.snap(now);
+            return;
+        }
         self.sim.flying = false;
         self.px = self.sim.x;
         self.roll_spin = self.sim.spin;
@@ -1029,21 +1027,28 @@ impl Game {
         self.draw_hoop();
     }
 
-    /// Let go of the carried pet: on the slingshot it goes straight into the pouch; anywhere
-    /// else it drops to the ground and walks back from there.
-    fn drop_pet(&mut self, now: f64) {
-        let centre = (self.px, self.py - 7.5 * self.p as f64);
-        if (centre.0 - self.anchor.0).hypot(centre.1 - self.anchor.1) < 80.0 * self.s {
-            self.phase = Phase::Ready;
-            self.pull = self.anchor;
-            self.settled = now;
-            self.plan.clear();
-            log("carried back to the slingshot");
+    /// Boom: it's gone from where it is...
+    fn snap(&mut self, now: f64) {
+        let at = if self.phase == Phase::Flying {
+            self.move_hoop |= self.sim.scored;
+            self.sim.flying = false;
+            self.px = self.sim.x;
+            (self.sim.x, self.sim.y)
         } else {
-            self.drop_vy = 0.0;
-            self.phase = Phase::Falling;
-            log("dropped on the way");
-        }
+            (self.px, self.work.bottom - self.sim.r)
+        };
+        self.gone = (now, at);
+        self.plan.clear();
+        self.phase = Phase::Snapping(now);
+        log(&format!("vanishes at {:.0},{:.0}", at.0, at.1));
+    }
+
+    /// ...and in the pouch, ready to go.
+    fn pop_up(&mut self, now: f64) {
+        self.phase = Phase::Ready;
+        self.pull = self.anchor;
+        self.settled = now;
+        self.popped = now;
     }
 
     /// The power grip's track along the trunk (slingshot window px): (top, bottom).
@@ -1119,6 +1124,7 @@ impl Game {
         self.shots += 1;
         self.released = now;
         self.landed = false;
+        self.run = !self.a.routines.is_empty() || (!self.run && self.rand() < RUNS);
         self.phase = Phase::Flying;
         log(&format!("shot {} v=({vx:.0},{vy:.0})", self.shots));
     }
@@ -1132,10 +1138,6 @@ impl Game {
                 self.phase = Phase::Leaving(now);
             }
             Phase::Leaving(_) => {}
-            Phase::Carried(_) | Phase::Falling => {
-                self.py = self.work.bottom;
-                self.done = true;
-            }
             Phase::Flying => {
                 self.px = self.sim.x;
                 self.done = true;
@@ -1234,19 +1236,16 @@ impl Game {
             self.adjusting = true;
             return;
         }
-        if id == self.pet_win.id() && (self.phase == Phase::Walking || (self.phase == Phase::Flying && self.landed)) {
-            // picked up: carry it back (or anywhere)
+        let back = id == self.pet_win.id() || id == self.sling.id();
+        if back && (self.phase == Phase::Walking || (self.phase == Phase::Flying && self.landed)) {
+            // no need to wait for it: a press on the pet or the slingshot, and it's back
             let now = self.now();
-            if self.phase == Phase::Flying {
-                let feet = self.sim.y + self.sim.r;
-                self.ball_done(now);
-                self.py = feet;
-            } else {
-                self.py = self.work.bottom;
-            }
-            self.phase = Phase::Carried((mx - self.px, my - self.py));
-            log("picked up");
+            self.snap(now);
             return;
+        }
+        if id == self.sling.id() && matches!(self.phase, Phase::Snapping(_)) {
+            let now = self.now();
+            self.pop_up(now);
         }
         if id == self.sling.id() && self.phase == Phase::Ready {
             let r = self.sim.r * 1.4;

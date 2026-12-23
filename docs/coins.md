@@ -97,16 +97,17 @@ never has it on disk, and nothing runs until it's played.
 **Hoops** (4 coins). The pet walks over to a slingshot standing on the ground at the left of the
 screen, hops in and curls into its ball. Pull it back, let go, and get it through a hoop hanging
 on the right edge of the monitor; after every basket the hoop moves to a new height, anywhere from
-near the ground to near the top (always within reach). Wherever the ball lands, the pet gets up
-and makes its own way back (strolling, dashing, hopping, rolling, seeing stars first, a cheer
-after a basket...: something a little different every time) and hops back in. There's only one
-pet: Blip's own pet is the one playing, and it's back on the taskbar where the game ended.
+near the ground to near the top (always within reach). Once the ball has landed and can't go in any
+more, the pet vanishes in a puff of stars and pops up in the slingshot, ready for the next shot, in a
+tenth of a second. About once in 12 shots, never twice in a row, it makes its own way back instead
+(strolling, dashing, hopping, rolling, seeing stars first, a cheer after a basket...). There's only
+one pet: Blip's own pet is the one playing, and it's back on the taskbar where the game ended.
 
 While you pull, a few dots show the start of the path it'll take. A leather grip on the
 slingshot's trunk sets the power: slide it up for harder shots, down for gentler ones (the little
-notches beside it go from green to red); Blip remembers it. Once the ball has touched the ground
-you can pick the pet up: drop it on the slingshot and it's straight back in the pouch, or
-anywhere else and it walks back from there. No sad faces in a game, whatever its stats.
+notches beside it go from green to red); Blip remembers it. In a hurry? Once the ball has touched the
+ground, press on the pet or the slingshot and it's back in the pouch at once. No sad faces in a game,
+whatever its stats.
 
 No end: play as long as you like. Right-click, or the little x by the score, stops. Drag the
 slingshot by its wood onto another screen to play there. The score is a small quiet label by the

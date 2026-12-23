@@ -119,11 +119,13 @@ pub struct Sim {
     rising: bool,
     still: f64,
     airtime: f64,
+    /// it came down on the ground, this long ago (since it was shot, or since it went in)
+    down: Option<f64>,
 }
 
 impl Sim {
     pub fn new(r: f64, floor: f64, left: f64, right: f64, top: f64, g: f64, hoop: Hoop) -> Sim {
-        Sim { g, r, floor, left, right, top, sky: top, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, spin: 0.0, hoop, flying: false, scored: false, from_below: false, touched: Touched::default(), apex: f64::MAX, rising: false, still: 0.0, airtime: 0.0 }
+        Sim { g, r, floor, left, right, top, sky: top, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, spin: 0.0, hoop, flying: false, scored: false, from_below: false, touched: Touched::default(), apex: f64::MAX, rising: false, still: 0.0, airtime: 0.0, down: None }
     }
 
     pub fn launch(&mut self, x: f64, y: f64, vx: f64, vy: f64) {
@@ -136,6 +138,30 @@ impl Sim {
         self.rising = false;
         self.still = 0.0;
         self.airtime = 0.0;
+        self.down = None;
+    }
+
+    /// Down on the ground, without the speed for another bounce.
+    pub fn rolling(&self) -> bool {
+        self.y + self.r >= self.floor - 0.5 && self.vy == 0.0
+    }
+
+    /// Nothing more to see: it has landed, bounced for a moment, and can't go in any more.
+    pub fn over(&self) -> bool {
+        self.down.is_some_and(|t| t > 0.45) && !self.can_score()
+    }
+
+    /// Would it still go in, left alone? The rest of the way is played ahead, in slightly different
+    /// steps, so a close call counts as a yes.
+    fn can_score(&self) -> bool {
+        !self.scored
+            && [60.0, 70.0, 50.0].iter().any(|fps| {
+                let mut s = self.clone();
+                while s.flying && !s.scored {
+                    s.step(1.0 / fps);
+                }
+                s.scored
+            })
     }
 
     /// Bounce off a point (a rim end) if the ball overlaps it.
@@ -211,6 +237,9 @@ impl Sim {
             self.y += self.vy * h;
             self.spin += self.vx * h / self.r;
             self.airtime += h;
+            if let Some(t) = &mut self.down {
+                *t += h;
+            }
             if !self.scored {
                 self.apex = self.apex.min(self.y);
             }
@@ -228,6 +257,7 @@ impl Sim {
             }
             if !self.scored && self.through(prev_y) {
                 self.scored = true;
+                self.down = None;
                 out.push(Ev::Score);
             }
             // walls and ceiling
@@ -253,6 +283,7 @@ impl Sim {
             if self.y + self.r >= self.floor && self.vy >= 0.0 {
                 self.y = self.floor - self.r;
                 self.touch(|t| t.ground = true);
+                self.down.get_or_insert(0.0);
                 if self.vy > 260.0 {
                     out.push(Ev::Bounce(self.vy));
                     self.vy = -self.vy * 0.58;
@@ -345,6 +376,32 @@ mod tests {
         let ev = run(&mut s);
         assert!(ev.contains(&Ev::Score), "{ev:?}");
         assert!(ev.contains(&Ev::Stop));
+    }
+
+    /// The pet is back in the slingshot long before the ball would lie still, and never a basket
+    /// is lost by it: whatever would go in, however late, does.
+    #[test]
+    fn a_shot_ends_early_but_never_before_it_goes_in() {
+        let (mut shots, mut late, mut saved, mut longest) = (0, 0, 0.0, 0.0f64);
+        for (a, v, y) in (-30..150).step_by(3).flat_map(|a| (600..3600).step_by(75).flat_map(move |v| [450.0, 900.0].map(|y| (a, v, y)))) {
+            let a = (a as f64).to_radians();
+            let mut s = court();
+            s.hoop.y = y;
+            s.launch(150.0, 880.0, v as f64 * a.cos(), -v as f64 * a.sin());
+            let mut all = s.clone();
+            run(&mut all);
+            while s.flying && !s.over() {
+                s.step(1.0 / 60.0);
+            }
+            assert_eq!(s.scored, all.scored, "{a} {v}");
+            assert!(!s.scored || s.tricks() == all.tricks(), "{a} {v}");
+            shots += 1;
+            late += (all.scored && all.touched.ground) as u32;
+            saved += all.airtime - s.airtime;
+            longest = longest.max(s.airtime);
+        }
+        println!("{shots} shots, {late} in after touching the ground; {:.1} s sooner on average, the longest took {longest:.1} s", saved / shots as f64);
+        assert!(late > 20 && saved / shots as f64 > 1.0);
     }
 
     #[test]
