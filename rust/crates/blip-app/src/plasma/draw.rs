@@ -15,6 +15,7 @@ use blip_pet::sprites::{Sprite, GH};
 use blip_ui::Canvas;
 
 use super::games::fx::{color, fill, mix, text, OUT};
+use super::looks::{self, Place};
 use super::world::{Block, Court, Kind, Level, Room, FLOOR, H, LEFT, RIGHT, TOP, W};
 
 pub const CYAN: u32 = 0x35e4ff;
@@ -34,20 +35,25 @@ const COOL: f64 = 0.42;
 pub const COMES: f64 = 0.62;
 const LEAVES: f64 = 0.26;
 
-/// The colours heat goes through, one row for each hue: 0 is the bolt's cyan, 2..=6 are the
-/// multipliers' colours, 7 is red (a void). In the box they're added to what's there; over the
+/// The first hue of the bolt's own colour, if it isn't the usual one: 8 of them, for the ones that
+/// change on the way.
+pub const OWN: u8 = 8;
+
+/// The colours heat goes through, one row for each hue: 0 is the bolt's cyan (or its own colour), 2..=6
+/// are the multipliers' colours, 7 is red (a void), and from `OWN` on it's the bolt's own colour. In the box they're added to what's there; over the
 /// desktop they cover it, from a white core to a dark violet haze.
-fn heat_colors(boxed: bool) -> Vec<[u32; 256]> {
-    (0..8u64)
+fn heat_colors(boxed: bool, glow: usize) -> Vec<[u32; 256]> {
+    (0..16u64)
         .map(|h| {
+            let own = looks::glow(glow, if h < 8 { 0.2 } else { (h - 8) as f64 / 8.0 });
             let c = match h {
-                0 | 1 => CYAN,
+                0 | 1 | 8.. => own.main,
                 7 => RED,
                 h => color(h),
             };
             // what it goes through as it cools: embers for the warm ones
-            let low = mix(c, if matches!(h, 3 | 4 | 7) { EMBER } else { VIOLET }, 0.55);
-            let cold = mix(low, DEEP, 0.7);
+            let low = if h < 2 || h > 7 { own.low } else { mix(c, if matches!(h, 3 | 4 | 7) { EMBER } else { VIOLET }, 0.55) };
+            let cold = mix(low, if h < 2 || h > 7 { own.deep } else { DEEP }, 0.7);
             std::array::from_fn(|i| {
                 let t = i as f64 / 255.0;
                 if !boxed {
@@ -212,7 +218,7 @@ fn off_line(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
 }
 
 impl Stage {
-    pub fn new(c: &Court, l: &Level) -> Stage {
+    pub fn new(c: &Court, l: &Level, glow: usize) -> Stage {
         let (w, h) = c.size();
         let n = (w * h) as usize;
         let mut s = Stage {
@@ -227,7 +233,7 @@ impl Stage {
             heat: vec![0.0; n],
             hue: vec![0; n],
             warm: vec![(0, 0); h as usize],
-            colors: heat_colors(c.boxed),
+            colors: heat_colors(c.boxed, glow),
             sparks: vec![],
             rings: vec![],
             streaks: vec![],
@@ -267,6 +273,11 @@ impl Stage {
     }
 
     /// Everything goes back to where it came from.
+    /// Another colour for the bolt.
+    pub fn glow(&mut self, glow: usize) {
+        self.colors = heat_colors(self.boxed, glow);
+    }
+
     pub fn clear(&mut self) {
         self.gone = std::mem::take(&mut self.pieces);
         self.voids.clear();
@@ -519,7 +530,7 @@ impl Stage {
             for i in row + warm.0 as usize..row + warm.1 as usize {
                 let h = self.heat[i];
                 if h >= 4.0 {
-                    let c = self.colors[self.hue[i] as usize & 7][(h * 0.255) as usize & 255];
+                    let c = self.colors[self.hue[i] as usize & 15][(h * 0.255) as usize & 255];
                     cv.px[i] = if self.boxed { add(cv.px[i], c) } else { over(cv.px[i], c) };
                 }
             }
@@ -881,9 +892,14 @@ fn along(p: (f64, f64), q: (f64, f64), r: &Room) -> bool {
 }
 
 /// The portal: a warm swirl in a cold place. `open` 0..1 (it can close), `glow` how excited it is.
-pub fn portal(cv: &mut Canvas, c: &Court, l: &Level, now: f64, open: f64, glow: f64) {
+/// `look`: one from the shop (`looks`).
+pub fn portal(cv: &mut Canvas, c: &Court, l: &Level, look: usize, now: f64, open: f64, glow: f64) {
     if open <= 0.02 {
         return;
+    }
+    if look > 0 {
+        let clip = if c.boxed { (LEFT as i32, RIGHT as i32, TOP as i32, FLOOR as i32) } else { (0, cv.w, 0, cv.h) };
+        return looks::portal(cv, look, &Place { at: l.portal, r: l.portal_r, open, glow, now, clip });
     }
     let (px, py) = l.portal;
     // (as big as it is to the bolt, a little dressed up)
@@ -936,8 +952,13 @@ pub struct Held {
 
 /// The slingshot: two emitters that turn to face the shot, a band of light between them. In the
 /// box it's on a little hovering base, on the desktop on a post, standing on `ground`.
-pub fn sling(cv: &mut Canvas, sling: (f64, f64), ground: Option<f64>, h: &Held, now: f64) {
+/// `look`: one from the shop (`looks`); `light`: the plasma's colour.
+pub fn sling(cv: &mut Canvas, look: usize, light: u32, sling: (f64, f64), ground: Option<f64>, h: &Held, now: f64) {
     let (ax, ay) = sling;
+    let hold = if h.loaded { (h.ball.0 - h.dir.0 * 6.5, h.ball.1 - h.dir.1 * 6.5) } else { h.ball };
+    if look > 0 {
+        return looks::sling(cv, look, &looks::Hold { at: sling, hold, dir: h.dir, charge: h.charge, ground, now }, light);
+    }
     let bob = (now * 2.2).sin() * 0.8;
     if let Some(ground) = ground {
         let (x, y0, y1) = (ax as i32, ay as i32 + 12, ground as i32);
@@ -951,7 +972,7 @@ pub fn sling(cv: &mut Canvas, sling: (f64, f64), ground: Option<f64>, h: &Held, 
         let (n, lit) = ((y1 - 5 - y0).max(1), h.charge * (y1 - 5 - y0) as f64);
         for i in 0..n {
             let on = (i as f64) < lit;
-            let c = if on { mix(CYAN, 0xffffff, 0.3 + 0.7 * h.charge * h.charge) } else { mix(0x2b2560, CYAN, 0.25 + 0.15 * (now * 2.2 - i as f64 * 0.5).sin()) };
+            let c = if on { mix(light, 0xffffff, 0.3 + 0.7 * h.charge * h.charge) } else { mix(0x2b2560, light, 0.25 + 0.15 * (now * 2.2 - i as f64 * 0.5).sin()) };
             fill(cv, x, y1 - 4 - i, x + 1, y1 - 3 - i, c, 255);
         }
         // the dark edge of the ring and the emitters
@@ -975,7 +996,7 @@ pub fn sling(cv: &mut Canvas, sling: (f64, f64), ground: Option<f64>, h: &Held, 
         }
         if i.abs() < 5 {
             let k = (0.5 + 0.3 * (now * 17.0 + i as f64).sin()) * (1.0 - i.abs() as f64 / 6.0);
-            fill(cv, ax as i32 + i, by as i32 + 3, ax as i32 + i + 1, by as i32 + 5, CYAN, (150.0 * k) as u32);
+            fill(cv, ax as i32 + i, by as i32 + 3, ax as i32 + i + 1, by as i32 + 5, light, (150.0 * k) as u32);
         }
     }
     // a thin gimbal ring
@@ -987,8 +1008,7 @@ pub fn sling(cv: &mut Canvas, sling: (f64, f64), ground: Option<f64>, h: &Held, 
     let side = (-h.dir.1, h.dir.0);
     let tips = [(ax + side.0 * 11.5, ay + side.1 * 11.5), (ax - side.0 * 11.5, ay - side.1 * 11.5)];
     // the band, from tip to tip round the back of the pet
-    let c = mix(mix(VIOLET, CYAN, 0.6), 0xffffff, h.charge * 0.8);
-    let hold = if h.loaded { (h.ball.0 - h.dir.0 * 6.5, h.ball.1 - h.dir.1 * 6.5) } else { h.ball };
+    let c = mix(mix(VIOLET, light, 0.6), 0xffffff, h.charge * 0.8);
     for tip in tips {
         if ground.is_some() {
             line(cv, (tip.0, tip.1 + 1.0), (hold.0, hold.1 + 1.0), OUT, 170);
@@ -1002,7 +1022,7 @@ pub fn sling(cv: &mut Canvas, sling: (f64, f64), ground: Option<f64>, h: &Held, 
         }
         fill(cv, x - 2, y - 2, x + 3, y + 3, 0x4a4488, 255);
         fill(cv, x - 1, y - 2, x + 2, y + 3, 0xd6d2ff, 255);
-        fill(cv, x, y - 1, x + 1, y + 2, mix(CYAN, 0xffffff, h.charge), 255);
+        fill(cv, x, y - 1, x + 1, y + 2, mix(light, 0xffffff, h.charge), 255);
     }
 }
 
@@ -1039,7 +1059,7 @@ pub fn dots(cv: &mut Canvas, pts: &[(f64, f64)], from: f64, len: f64, gap: f64, 
 }
 
 /// The energy in the shot, as a ring of arcs around the pet: one for every bounce it can make.
-pub fn charge_ring(cv: &mut Canvas, x: f64, y: f64, energy: u32, charge: f64, edge: bool, now: f64) {
+pub fn charge_ring(cv: &mut Canvas, light: u32, x: f64, y: f64, energy: u32, charge: f64, edge: bool, now: f64) {
     let n = energy.max(1) as f64;
     if edge {
         // something dark behind it
@@ -1061,7 +1081,7 @@ pub fn charge_ring(cv: &mut Canvas, x: f64, y: f64, energy: u32, charge: f64, ed
         let a = k * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
         let lit = k < charge;
         let full = ((k * n).floor() + 1.0) / n <= charge + 1e-9;
-        let c = if full { mix(CYAN, 0xffffff, if charge >= 1.0 { 0.5 + 0.5 * (now * 24.0).sin() } else { 0.25 }) } else { CYAN };
+        let c = if full { mix(light, 0xffffff, if charge >= 1.0 { 0.5 + 0.5 * (now * 24.0).sin() } else { 0.25 }) } else { light };
         for r in [12.5, 13.5] {
             let (px, py) = ((x + a.cos() * r).floor() as i32, (y + a.sin() * r).floor() as i32);
             fill(cv, px, py, px + 1, py + 1, if lit { c } else { DIM }, if full { 255 } else if lit { 190 } else { 60 });

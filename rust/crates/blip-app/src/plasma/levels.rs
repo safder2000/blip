@@ -591,14 +591,14 @@ mod tests {
         let c = court();
         for n in 1..=36 {
             let l = level(n, &c);
-            let mut st = draw::Stage::new(&c, &l);
+            let mut st = draw::Stage::new(&c, &l, 0);
             let (w, h) = c.size();
             let mut cv = blip_ui::Canvas::new(w, h);
             st.pass(9.0);
             st.paint_back(&mut cv, 0.0, 0.0);
-            draw::portal(&mut cv, &c, &l, 0.0, 1.0, 0.0);
+            draw::portal(&mut cv, &c, &l, 0, 0.0, 1.0, 0.0);
             let way = check(&l, &plan(n), 0.1).map_or(0.0, |w| w.angle.to_radians());
-            draw::sling(&mut cv, l.sling, (!c.boxed).then(|| c.rooms[0].floor), &draw::Held { ball: l.sling, dir: (way.cos(), -way.sin()), charge: 0.0, loaded: true }, 0.0);
+            draw::sling(&mut cv, 0, draw::CYAN, l.sling, (!c.boxed).then(|| c.rooms[0].floor), &draw::Held { ball: l.sling, dir: (way.cos(), -way.sin()), charge: 0.0, loaded: true }, 0.0);
             draw::dots(&mut cv, &trace(&l, way, l.energy).pts, 0.0, 1e9, 3.0, !c.boxed, |_| (0xffffff, 255));
             shot::canvas(&format!("level-{n:02}"), &cv);
         }

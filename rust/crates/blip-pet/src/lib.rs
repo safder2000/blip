@@ -5,3 +5,4 @@ pub mod body;
 pub mod pixfont;
 pub mod render;
 pub mod sprites;
+mod wear;

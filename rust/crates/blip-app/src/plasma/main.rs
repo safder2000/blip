@@ -19,12 +19,13 @@
 //! Blip's sound is on (`games::sound`).
 //!
 //!     blip-plasma --species bunny --palette peach --stage adult --wear party --coins-left 20
-//!                 --coins-hour 40 --at X,Y --keep "7.2 b1.0" --sound 60
+//!                 --coins-hour 40 --at X,Y --keep "7.2 b1.0" --have plasma-lime,plasma-wood --sound 60
 //!
 //! Prints a line of JSON for every single coin, {"coin":1}; {"keep":"7.2 b1.0"} whenever it has got
 //! further or is played another way (`kept`), which Blip hands back the next time; and one when it
 //! ends: {"score":N,"shots":M,"x":X,"y":Y} (N: the last level done; where the pet is).
 //! For tests: `--auto` plays by itself, `--miss N` misses the first N tries of every level,
+//! `--have all` is everything from the shop, `--glow 2 --portal 1 --sling 1` what's on of it,
 //! `--weak` lets go too early on those, `--way N` takes the Nth easiest way in, `--level N` starts
 //! there, `--shots N` stops after N shots, `--idle` just sits there, `--runs` runs back after every
 //! miss it can, `--mouse "2,45,115,1;3,20,140,0"` moves a pretend mouse: at 2 s it's at cell 45,115
@@ -46,6 +47,7 @@ mod shot;
 mod draw;
 mod kept;
 mod levels;
+mod looks;
 mod place;
 mod tunes;
 mod world;
@@ -54,6 +56,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use blip_core::games::{Purse, Reward};
+use blip_core::parts::Slot;
 use blip_pet::body::Geo;
 use blip_pet::pixfont::text_width;
 use blip_pet::sprites::GH;
@@ -251,6 +254,9 @@ const PANES: [&str; 6] = ["a-stage", "a-stage2", "a-stage3", "a-stage4", "a-stag
 /// Part of the screen: x0, y0, x1, y1.
 type Area = (i32, i32, i32, i32);
 
+/// how far apart the menu's little pictures are
+const SIGN: i32 = 14;
+
 fn within(a: &Area, x: f64, y: f64) -> bool {
     x >= a.0 as f64 && x < a.2 as f64 && y >= a.1 as f64 && y < a.3 as f64
 }
@@ -261,6 +267,8 @@ enum Choice {
     InBox,
     AllScreens,
     Sound,
+    /// what it looks like: one of the things bought for it
+    Look(Slot),
 }
 
 impl Game {
@@ -278,6 +286,12 @@ impl Game {
             return None;
         }
         let mut kept = Kept::read(f.text("keep").unwrap_or(""));
+        kept.bought(f.text("have").unwrap_or(""));
+        for (name, on, most) in [("glow", &mut kept.looks.glow, looks::GLOWS), ("portal", &mut kept.looks.portal, looks::PORTALS), ("sling", &mut kept.looks.sling, looks::SLINGS)] {
+            if let Some(n) = f.count(name) {
+                *on = (n as usize).min(most - 1);
+            }
+        }
         if let Some(n) = f.count("level") {
             *kept.level() = ((n as u32).clamp(1, 9999), 0);
         }
@@ -308,7 +322,7 @@ impl Game {
             says: String::new(),
             label_at: (0, 0),
             cv: Canvas::new(W, H),
-            stage: Stage::new(&court, &level),
+            stage: Stage::new(&court, &level, kept.looks.glow),
             place: Place { court, home, p: 1, at: (0, 0) },
             before: None,
             opened: 0.0,
@@ -401,7 +415,7 @@ impl Game {
         self.level = levels::level(self.n, &self.place.court);
         let (cw, ch) = self.place.court.size();
         self.cv = Canvas::new(cw, ch);
-        self.stage = Stage::new(&self.place.court, &self.level);
+        self.stage = Stage::new(&self.place.court, &self.level, self.kept.looks.glow);
         self.coming = None;
         self.ghost.clear();
         self.before = None;
@@ -716,7 +730,7 @@ impl Game {
     fn arrive(&mut self, now: f64) {
         let (x, y) = self.level.sling;
         if matches!(self.phase, Phase::Hopping | Phase::Wiping) {
-            self.stage.ring(x, y, 20.0, 0.35, CYAN);
+            self.stage.ring(x, y, 20.0, 0.35, self.light(now));
             self.stage.burn((x, y), (x, y), 13.0, 0.75, 0);
         }
         if self.shots == 0 && self.phase == Phase::Hopping {
@@ -759,13 +773,13 @@ impl Game {
                 self.sound.play("loaded", &tunes::loaded(pips));
                 // one more bounce in it
                 let full = self.charge >= 1.0;
-                self.stage.ring(x, y, if full { 30.0 } else { 19.0 }, if full { 0.4 } else { 0.28 }, if full { 0xffffff } else { CYAN });
+                self.stage.ring(x, y, if full { 30.0 } else { 19.0 }, if full { 0.4 } else { 0.28 }, if full { 0xffffff } else { self.light(now) });
                 if full {
                     self.stage.shake(1.6);
                 }
             }
             if self.stage.rng.f() < 0.35 + 0.65 * self.charge {
-                let c = if self.stage.rng.f() < 0.5 { CYAN } else { 0xffffff };
+                let c = if self.stage.rng.f() < 0.5 { self.light(now) } else { 0xffffff };
                 self.stage.gather(x, y, c);
             }
             let hum = 0.86 + 0.14 * (now * (18.0 + 30.0 * self.charge)).sin();
@@ -806,12 +820,12 @@ impl Game {
         self.stage.burn(from, (sx, sy), 7.0, 1.0, 0);
         self.stage.ring(sx, sy, 14.0 + 22.0 * self.charge, 0.3, 0xffffff);
         let d = self.dir();
-        self.stage.spray(sx, sy, (8.0 + 22.0 * self.charge) as u32, Some((-d.0, -d.1)), 90.0 + 130.0 * self.charge, CYAN);
+        self.stage.spray(sx, sy, (8.0 + 22.0 * self.charge) as u32, Some((-d.0, -d.1)), 90.0 + 130.0 * self.charge, self.light(now));
         self.stage.shake(1.0 + 2.2 * self.charge);
         tunes::hum_stops(&mut self.sound);
         self.sound.play("zap", &tunes::zap(self.charge));
         if !weak {
-            self.flash = (now, CYAN);
+            self.flash = (now, self.light(now));
         }
         log(&format!("shot {} at level {} (try {}): {:.1} deg, charge {:.2}", self.shots, self.n, self.tries, self.aim.to_degrees(), self.charge));
         self.go(Phase::Flying, now);
@@ -820,6 +834,17 @@ impl Game {
     /// The colour of its trail: hotter with every bounce, like the multipliers.
     fn hue(&self) -> u8 {
         if self.bolt.bounces == 0 { 0 } else { (self.bolt.bounces + 1).min(6) as u8 }
+    }
+
+    /// The colour of the bolt and its trail. The usual one takes on the multipliers' colours; one from
+    /// the shop stays as it is (the walls and the sparks at a bounce still show how many it's been).
+    fn trail(&self, now: f64) -> u8 {
+        if self.kept.looks.glow == 0 { self.hue() } else { draw::OWN + ((now * 9.0) as i64).rem_euclid(8) as u8 }
+    }
+
+    /// The plasma's colour, for everything else that's lit by it.
+    fn light(&self, now: f64) -> u32 {
+        looks::glow(self.kept.looks.glow, if self.kept.looks.glow == 5 { now * 0.3 } else { 0.0 }).main
     }
 
     fn flying(&mut self, now: f64, mut dt: f64) {
@@ -833,7 +858,7 @@ impl Game {
                 continue;
             }
             let from = (self.bolt.x, self.bolt.y);
-            let hue = self.hue();
+            let hue = self.trail(now);
             let (d, e) = self.bolt.fly(&self.level, self.speed * dt);
             let to = (self.bolt.x, self.bolt.y);
             self.stage.burn(from, to, 7.5, 0.5, hue);
@@ -869,7 +894,7 @@ impl Game {
             }
         }
         // sparks fall off it as it goes (not right where it turned: the corner stays clean)
-        let (x, y, c) = (self.bolt.x, self.bolt.y, color(self.hue() as u64));
+        let (x, y, c) = (self.bolt.x, self.bolt.y, if self.kept.looks.glow == 0 { color(self.hue() as u64) } else { self.light(now * 4.0) });
         let off = self.flown.last().map_or(0.0, |t| (x - t.0).hypot(y - t.1));
         if off > 14.0 && self.stage.rng.f() < 0.7 {
             self.stage.spray(x, y, 1, None, 40.0, c);
@@ -1024,7 +1049,7 @@ impl Game {
                 (self.n, self.tries) = *self.kept.level();
             }
             Choice::AllScreens => self.kept.all_screens = !self.kept.all_screens,
-            Choice::Sound => {}
+            Choice::Sound | Choice::Look(_) => {}
         }
         log(&format!("{c:?}: in the box {}, all screens {}", self.kept.in_box, self.kept.all_screens));
         self.keep();
@@ -1045,6 +1070,17 @@ impl Game {
         self.keep();
     }
 
+    /// Another colour, portal or slingshot, of the ones that have been bought.
+    fn put_on(&mut self, slot: Slot, n: usize) {
+        if std::mem::replace(self.kept.look(slot), n) == n {
+            return;
+        }
+        self.stage.glow(self.kept.looks.glow);
+        self.sound.play("switch", &tunes::bounce(2));
+        log(&format!("looks {:?}", self.kept.looks));
+        self.keep();
+    }
+
     /// The left button went down on one of the game's windows.
     fn press(&mut self, id: WindowId) {
         if [&self.win, &self.hit, &self.label, &self.menu, &self.pet_win].iter().any(|o| o.id() == id) {
@@ -1056,7 +1092,16 @@ impl Game {
     fn touch(&mut self, mx: f64, my: f64) {
         let now = self.now();
         self.lively = now;
-        if let Some((_, c)) = self.rows.iter().find(|r| within(&r.0, mx, my)) {
+        if let Some((a, c)) = self.rows.iter().find(|r| within(&r.0, mx, my)) {
+            if let Choice::Look(slot) = *c {
+                // (it stays open: you see it change, and can try the next one)
+                let q = 2.max(self.geo.p / 2);
+                let hit = self.signs(a, slot, q).into_iter().find(|s| within(&s.0, mx, my));
+                if let Some((_, n)) = hit {
+                    self.put_on(slot, n);
+                }
+                return;
+            }
             if *c == Choice::Sound {
                 self.switch_sound(); // (no need to wait for anything)
             } else {
@@ -1164,7 +1209,7 @@ impl Game {
             Phase::Coming if !boxed && self.shots == 0 => (((now - 0.5) / 0.3).clamp(0.0, 1.0), 0.0),
             _ => (1.0, 0.0),
         };
-        draw::portal(&mut cv, &self.place.court, &self.level, now, open, glow);
+        draw::portal(&mut cv, &self.place.court, &self.level, self.kept.looks.portal, now, open, glow);
         self.draw_paths(&mut cv, now);
         self.stage.paint_heat(&mut cv);
         self.stage.paint_bounces(&mut cv);
@@ -1244,7 +1289,7 @@ impl Game {
             self.hit.hide();
             let (w, h, x, y) = (64, 40 + GROUND as i32, 32.0, 38.0);
             let mut cv = Canvas::new(w, h);
-            draw::sling(&mut cv, (x, y), Some(y + GROUND), &Held { ball: (x, y), dir: self.dir(), charge: 0.0, loaded: true }, now);
+            draw::sling(&mut cv, self.kept.looks.sling, self.light(now), (x, y), Some(y + GROUND), &Held { ball: (x, y), dir: self.dir(), charge: 0.0, loaded: true }, now);
             draw::ball(&mut cv, &self.pet.ball(0.0, 0.0), x, y, 1.0, 0.0);
             let (mx, my) = self.cursor().0;
             let (x, y) = ((mx - (self.grab.0 + x) * p as f64) as i32, (my - (self.grab.1 + y) * p as f64) as i32);
@@ -1354,9 +1399,12 @@ impl Game {
         let home = place::nearest(&self.screens, self.place.home.work.left + 9.0, self.place.home.work.bottom - 9.0);
         // (all screens: only for who has more than one, and not in the box)
         let several = !self.boxed() && place::reachable(&self.screens, home, self.geo.p) > 1;
-        let choices: &[Choice] = if several { &[Choice::AllScreens, Choice::InBox, Choice::Sound] } else { &[Choice::InBox, Choice::Sound] };
-        let widest = choices.iter().map(|c| text_width(self.name(*c), q)).max().unwrap_or(0);
-        let (w, h) = (widest + 30 * q, (choices.len() as i32 * 13 + 5) * q);
+        // (looks: only for who has bought some)
+        let looks = [Slot::Glow, Slot::Portal, Slot::Sling].into_iter().filter(|s| self.kept.choice(*s).len() > 1).map(Choice::Look);
+        let choices: Vec<Choice> = looks.chain(several.then_some(Choice::AllScreens)).chain([Choice::InBox, Choice::Sound]).collect();
+        let wide = |c: &Choice| text_width(self.name(*c), q) + if let Choice::Look(s) = c { (12 + SIGN * self.kept.choice(*s).len() as i32) * q } else { 30 * q };
+        let widest = choices.iter().map(wide).max().unwrap_or(0);
+        let (w, h) = (widest, (choices.len() as i32 * 13 + 5) * q);
         let work = self.place.home.work;
         // above the button on the desktop; in the box below it, and inside
         let x = if self.boxed() { self.place.at.0 + (W - 8) * self.place.p - w } else { self.gear.0 - 6 * q };
@@ -1367,11 +1415,21 @@ impl Game {
 
     fn name(&self, c: Choice) -> &'static str {
         match c {
+            Choice::Look(Slot::Portal) => "Portal",
+            Choice::Look(Slot::Sling) => "Slingshot",
+            Choice::Look(_) => "Plasma",
             Choice::InBox => "Play in a box",
             Choice::AllScreens => "Use all my screens",
             Choice::Sound if self.sound.blip_silent() => "Sound is off in Blip",
             Choice::Sound => "Sound",
         }
+    }
+
+    /// Where the little pictures of a look are in its row, and which is which.
+    fn signs(&self, row: &Area, slot: Slot, q: i32) -> Vec<(Area, usize)> {
+        let all = self.kept.choice(slot);
+        let x0 = row.2 - (4 + SIGN * all.len() as i32) * q;
+        all.into_iter().enumerate().map(|(i, n)| ((x0 + SIGN * i as i32 * q, row.1, x0 + SIGN * (i as i32 + 1) * q, row.3), n)).collect()
     }
 
     fn draw_menu(&mut self) {
@@ -1397,7 +1455,27 @@ impl Game {
                 Choice::InBox => self.kept.in_box,
                 Choice::AllScreens => self.kept.all_screens,
                 Choice::Sound => !self.sound.silent(),
+                Choice::Look(_) => true,
             });
+            if let Choice::Look(slot) = c {
+                text(&mut cv, 6 * q, ry + 4 * q, self.name(*c), q, 0xffffff, 255);
+                let on = *self.kept.clone().look(*slot);
+                for (s, n) in self.signs(a, *slot, q) {
+                    let (sx, over) = (s.0 - x, within(&s, mx, my));
+                    // the one that's on has a frame
+                    if n == on || over {
+                        let c = if n == on { 0xffffff } else { 0x6a62b8 };
+                        fill(&mut cv, sx, ry + q, sx + 13 * q, ry + 13 * q, c, 255);
+                        fill(&mut cv, sx + q / 2 + q % 2, ry + q + q / 2 + q % 2, sx + 13 * q - q / 2 - q % 2, ry + 13 * q - q / 2 - q % 2, if over { 0x3a2c90 } else { 0x1a1440 }, 255);
+                    }
+                    let pic = looks::sign(*slot, n);
+                    for (i, c) in pic.px.iter().enumerate().filter(|c| c.1 >> 24 > 0) {
+                        let (px, py) = (sx + (2 + i as i32 % pic.w) * q, ry + (2 + i as i32 / pic.w) * q + q / 2);
+                        fill(&mut cv, px, py, px + q, py + q, c & 0xff_ffff, 255);
+                    }
+                }
+                continue;
+            }
             let works = *c != Choice::Sound || !self.sound.blip_silent();
             let over = works && within(a, mx, my);
             if over {
@@ -1435,7 +1513,7 @@ impl Game {
         // (never further than about half a screen)
         let len = if self.boxed() { len } else { len.min(230.0 * self.place.court.unit) };
         let len = len * (0.45 + 0.55 * (self.charge * 2.5).min(1.0));
-        let c = mix(CYAN, 0xffffff, 0.35 + 0.5 * self.charge);
+        let c = mix(self.light(now), 0xffffff, 0.35 + 0.5 * self.charge);
         draw::dots(cv, &p.pts, 15.0 + (now * 26.0) % 6.0, len, 6.0, !self.boxed(), |k| (c, (235.0 * (1.0 - k * k * 0.85)) as u32));
     }
 
@@ -1463,7 +1541,7 @@ impl Game {
         };
         let (x, y) = self.level.sling;
         let ground = (!boxed).then(|| self.place.court.rooms[0].floor + down);
-        draw::sling(cv, (x, y + down), ground, &Held { ball, dir: self.dir(), charge: if self.phase == Phase::Charging { self.charge } else { 0.0 }, loaded }, now);
+        draw::sling(cv, self.kept.looks.sling, self.light(now), (x, y + down), ground, &Held { ball, dir: self.dir(), charge: if self.phase == Phase::Charging { self.charge } else { 0.0 }, loaded }, now);
     }
 
     fn draw_ball(&mut self, cv: &mut Canvas, now: f64) {
@@ -1477,7 +1555,7 @@ impl Game {
                 // the mouse is over it: it's ready when you are
                 let (mx, my) = self.mouse();
                 if self.phase == Phase::Ready && (mx - sx).hypot(my - sy) < if self.boxed() { 34.0 } else { REACH } {
-                    draw::charge_ring(cv, sx, sy, self.level.energy, 0.0, !self.boxed(), now);
+                    draw::charge_ring(cv, self.light(now), sx, sy, self.level.energy, 0.0, !self.boxed(), now);
                 }
                 draw::ball(cv, &g, sx, sy + dip, 1.0, 0.0);
             }
@@ -1489,7 +1567,7 @@ impl Game {
                     y += self.stage.rng.range(-j, j);
                 }
                 self.spin -= 0.02 + 0.3 * self.charge;
-                draw::charge_ring(cv, x, y, self.level.energy, self.charge, !self.boxed(), now);
+                draw::charge_ring(cv, self.light(now), x, y, self.level.energy, self.charge, !self.boxed(), now);
                 let g = self.pet.ball(self.spin, 0.0);
                 let pulse = if self.charge >= 1.0 { 0.25 + 0.2 * (now * 24.0).sin() } else { 0.22 * self.charge };
                 draw::ball(cv, &g, x, y, 1.0, pulse);

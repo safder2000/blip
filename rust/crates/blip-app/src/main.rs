@@ -31,6 +31,12 @@ mod vehicles {
     pub mod cars;
     pub mod garage;
 }
+/// What Plasma can look like, for the shop just as well.
+#[path = "plasma"]
+#[allow(dead_code)]
+mod plasma_things {
+    pub mod looks;
+}
 mod voice;
 mod windows;
 
