@@ -1122,10 +1122,11 @@ mod pictures {
         let t = track::Track::new(seed, (n..n + 2).map(|n| driver::stretch(seed, n)).collect());
         let mut s = draw::Scene::new();
         s.garage.seat(&games::Pet::from(&games::Flags::of(["--species", "blip", "--palette", "gold"].map(str::to_string).into_iter())).stand("happy", 1, 0, false, false));
-        println!("{:?}", t.legs[0].pieces.iter().map(|p| p.kind).collect::<Vec<_>>());
+        println!("{:?} then {:?}: {:?}", t.legs[0].biome, t.legs[1].biome, t.legs[0].pieces.iter().map(|p| p.kind).collect::<Vec<_>>());
         let mut sheet = Canvas::new(640, 3 * 116);
         for i in 0..3 {
-            let mut x = t.start() + 180.0 + 600.0 * i as f64;
+            let first = std::env::var("BLIP_X").ok().and_then(|x| x.parse().ok()).unwrap_or(180.0);
+            let mut x = t.start() + first + 600.0 * i as f64;
             if let Ok(k) = std::env::var("BLIP_KIND") {
                 let mut at = t.legs.iter().flat_map(|l| &l.pieces).filter(|p| format!("{:?}", p.kind) == k);
                 x = at.nth(i).map_or(x, |p| p.parts.first().map_or(p.x0, |q| q.0) - 30.0);

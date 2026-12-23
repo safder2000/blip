@@ -224,6 +224,44 @@ mod tests {
         });
     }
 
+    /// Hundreds of stretches, near the start and very far on, with every vehicle on every kind of tyres.
+    /// (`BLIP_MANY=n` drives n tracks)
+    #[test]
+    #[ignore]
+    fn hundreds() {
+        let many = std::env::var("BLIP_MANY").ok().and_then(|n| n.parse().ok()).unwrap_or(20u64);
+        let jobs: Vec<(u64, u32)> = (100..100 + many).flat_map(|s| [0, 1, 2, 3, 4, 5, 6, 8, 11, 14, 19, 23, 31, 47, 77, 500].map(|n| (s, n))).collect();
+        let all = all(&jobs, |&(seed, n)| {
+            let l = stretch(seed, n);
+            let t = Track::new(0, vec![l.clone()]);
+            let mut lost = vec![];
+            let mut top = 0.0f64;
+            for c in 0..CARS.len() {
+                for y in 0..TYRES.len() {
+                    // (people tip over now and then, and try again)
+                    let d = drive(&t, c, y, Style::Careful, 60.0, 6);
+                    top = top.max(d.top);
+                    if !d.done {
+                        lost.push((c, y, ((d.x - l.x0) / LEG * 150.0) as i32));
+                    }
+                }
+            }
+            (passable(&l), lost, top)
+        });
+        let mut stuck = 0;
+        for (j, (ok, lost, top)) in jobs.iter().zip(&all) {
+            assert!(*ok, "track {}, stretch {}: somebody doesn't get through on plain tyres", j.0, j.1);
+            assert!(*top <= crate::track::TOP, "track {}, stretch {}: up to {top}", j.0, j.1);
+            assert!(lost.iter().all(|l| l.1 != 0));
+            if !lost.is_empty() {
+                stuck += lost.len();
+                println!("track {}, stretch {}: {lost:?}", j.0, j.1);
+            }
+        }
+        println!("{} stretches, {} drives, {stuck} got stuck on other tyres", jobs.len(), jobs.len() * 16);
+        assert!(stuck * 200 < jobs.len() * 16, "too often");
+    }
+
     #[test]
     fn it_gets_harder_slowly() {
         assert!(hard(0) == 0.0 && hard(1) < 0.06 && hard(7) < 0.35 && hard(80) > 0.6);

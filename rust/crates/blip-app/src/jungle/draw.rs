@@ -275,6 +275,7 @@ impl Scene {
         self.front(cv, v, down);
         if v.grown >= 1.0 {
             self.butterflies(cv, v);
+            self.rain(cv, v);
         }
         for b in &v.bits.0 {
             let k = b.age / b.life;
@@ -305,8 +306,8 @@ impl Scene {
                 }
                 let x = (i as f64 + 0.15 + 0.7 * part(i, place + 1)) * every;
                 let foot = t.soil(x - 3.0).min(t.soil(x + 3.0));
-                // (nothing grows in the water, on the steps, or halfway down a gorge)
-                if t.water(x - 5.0) > foot - 1.0 || t.water(x + 5.0) > foot - 1.0 || t.ground(x) == Ground::Stone || t.ground(x) == Ground::Mud || t.bridges(x - 2.0, x + 2.0).next().is_some() {
+                // (nothing grows in the water or halfway down a gorge, and on steps only what's tall)
+                if t.water(x - 5.0) > foot - 1.0 || t.water(x + 5.0) > foot - 1.0 || (t.ground(x) == Ground::Stone && (lane == 2 || t.height(x) > foot + 3.0)) || t.ground(x) == Ground::Mud || t.bridges(x - 2.0, x + 2.0).next().is_some() {
                     continue;
                 }
                 // (nor right behind a kicker: that has to be seen)
@@ -329,6 +330,37 @@ impl Scene {
                 let sunk = ((1.0 - k) * (p.tall + 6) as f64).round() as i32;
                 let y = self.row(cv, foot) + 2 - pic.h + sunk + down;
                 blit(cv, pic, x.round() as i32 - v.cam - p.foot, y);
+            }
+        }
+    }
+
+    /// A thin rain, only where the jungle's made of it, and only in the strip.
+    fn rain(&self, cv: &mut Canvas, v: &View) {
+        let t = v.track;
+        for i in (v.cam as f64 / 13.0).floor() as i64..=((v.cam + cv.w) as f64 / 13.0).ceil() as i64 {
+            let at = i as f64 * 13.0;
+            let (l, from, to, k) = colours(t, at);
+            let much = (from == Biome::Rain) as i32 as f64 * (1.0 - k) + (to == Biome::Rain) as i32 as f64 * if from == to { 1.0 } else { k };
+            let own = part(i, 91);
+            if part(i, 92) > much * 0.8 {
+                continue;
+            }
+            // every drop falls again and again, never in the same place
+            let fall = 0.62 + 0.2 * own;
+            let turn = v.now / fall + own * 7.0;
+            let (n, k) = (turn.floor() as i64, turn.fract());
+            let x = at + 13.0 * part(n, i);
+            let ground = t.height(x).max(t.water(x));
+            let y = TOP - (TOP - ground) * k * 1.12;
+            let (sx, sy) = (x as i32 - v.cam, self.row(cv, y));
+            if y > ground {
+                for d in 0..4 {
+                    fill(cv, sx - (d == 3) as i32, sy + d, sx + 1 - (d == 3) as i32, sy + d + 1, mix(l.water[0], l.water[1], 0.35), 90 + 40 * d as u32);
+                }
+            } else {
+                let (r, y) = (1 + ((k - 0.89) * 30.0) as i32, self.row(cv, ground + 1.0));
+                put(cv, sx - r, y - 1, l.water[0]);
+                put(cv, sx + r, y - 1, l.water[0]);
             }
         }
     }
