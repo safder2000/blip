@@ -16,6 +16,11 @@ path = "src/main.rs"
 name = "blip-hoops"
 path = "src/hoops/main.rs"
 
+# and the Plasma add-on, the same way
+[[bin]]
+name = "blip-plasma"
+path = "src/plasma/main.rs"
+
 [dependencies]
 blip-pet = { path = "../blip-pet" }
 blip-ui = { path = "../blip-ui" }
@@ -55,7 +60,7 @@ windows-sys = { version = "0.59", features = [
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.5.2"
-objc2-foundation = { version = "0.2.2", features = ["NSGeometry", "NSArray", "NSValue"] }
+objc2-foundation = { version = "0.2.2", features = ["NSGeometry", "NSArray", "NSValue", "NSString"] }
 objc2-app-kit = { version = "0.2.2", features = ["NSResponder", "NSView", "NSWindow", "NSEvent", "NSScreen", "NSColor", "NSApplication", "NSRunningApplication"] }
 objc2-quartz-core = { version = "0.2.2", features = ["CALayer"] }
 core-graphics = "0.23"

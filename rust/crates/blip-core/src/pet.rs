@@ -1159,6 +1159,18 @@ impl Pet {
         n
     }
 
+    /// How far a game had got, in its own words: Blip only keeps it, for the next time.
+    pub fn game_kept(&self, game: &str) -> String {
+        self.bag(&format!("{game}_keep")).and_then(|v| v.as_str()).unwrap_or("").to_string()
+    }
+
+    pub fn game_keep(&mut self, game: &str, what: &str) {
+        if what.len() <= 64 && what != self.game_kept(game) {
+            self.set_bag(&format!("{game}_keep"), json!(what));
+            self.save();
+        }
+    }
+
     /// A game ended with this score. True if that's a new best.
     pub fn game_best(&mut self, game: &str, score: u64) -> bool {
         let best = score > self.best(game);

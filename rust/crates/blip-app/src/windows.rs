@@ -1469,7 +1469,7 @@ fn buddies_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &m
                             }
                             gui::muted(ui, t, &txt);
                         });
-                        if p.pick > 0 || p.finds > 0 || p.hoops > 0 {
+                        if p.pick > 0 || p.finds > 0 || !p.best.is_empty() {
                             let mut flex = String::new();
                             if p.pick > 0 {
                                 flex += &format!("{} pickaxe", blip_core::coins::PICK_NAMES[p.pick as usize]);
@@ -1480,11 +1480,11 @@ fn buddies_ui(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &m
                                 }
                                 flex += &format!("{} find{}", p.finds, if p.finds == 1 { "" } else { "s" });
                             }
-                            if p.hoops > 0 {
+                            for (g, n) in &p.best {
                                 if !flex.is_empty() {
                                     flex += "  \u{b7}  ";
                                 }
-                                flex += &format!("Hoops best {}", p.hoops);
+                                flex += &format!("{} {} {n}", blip_core::coins::item(g.id).map_or(g.id, |i| i.name), g.score);
                             }
                             ui.horizontal(|ui| {
                                 gui::icon(ui, "pick", gui::px(ui, 1.2), c(blip_pet::sprites::pick_color(p.pick.max(1))));
@@ -1850,24 +1850,25 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, err: &mut String) {
                     act = Some((if !owned { "buy" } else if out { "basket-hide" } else { "basket-show" }.into(), it.id.into()));
                 }
             }
-            for it in ITEMS.iter().filter(|i| i.kind == It::Game) {
+            for g in &blip_core::games::GAMES {
+                let Some(it) = coins::item(g.id) else { continue };
                 let owned = app.pet.owns(it.id);
                 let (btn, verb) = if !owned {
                     (B { label: "", price: Some(it.price), primary: true, enabled: wallet >= it.price }, "buy")
                 } else {
-                    match app.addons.hoops() {
+                    match app.addons.state(g.id) {
                         crate::addons::State::Ready => (B { label: "Play", price: None, primary: true, enabled: app.pet.hatched() }, "play"),
                         crate::addons::State::Downloading => (B { label: "Getting it", price: None, primary: false, enabled: false }, ""),
                         _ => (B { label: "Get", price: None, primary: false, enabled: true }, "fetch"),
                     }
                 };
-                let best = app.pet.best("hoops");
-                let badge = if owned && best > 0 { Some(format!("best {best}")) } else { None };
-                let about = match app.addons.hoops() {
+                let best = app.pet.best(g.id);
+                let badge = if owned && best > 0 { Some(format!("{} {best}", g.score)) } else { None };
+                let about = match app.addons.state(g.id) {
                     crate::addons::State::Failed(e) if owned => format!("{} Couldn't download it ({e}).", it.about),
                     _ => it.about.to_string(),
                 };
-                if shop_tile(ui, t, it.id, it.name, it.about, &about, Shelf::Icon("hoop", 0xff7a1a, 5.0), badge.as_deref(), &[btn]).is_some() && !verb.is_empty() {
+                if shop_tile(ui, t, it.id, it.name, it.about, &about, Shelf::Icon(g.icon, g.color, 5.0), badge.as_deref(), &[btn]).is_some() && !verb.is_empty() {
                     act = Some((verb.into(), it.id.into()));
                 }
             }
@@ -1944,12 +1945,12 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, err: &mut String) {
             "buy" => {
                 let r = app.pet.buy(&id);
                 if r.is_ok() && coins::item(&id).map(|i| i.kind) == Some(It::Game) {
-                    app.addons.fetch_hoops(); // only now: nobody else downloads it
+                    app.addons.fetch(&id); // only now: nobody else downloads it
                 }
                 r
             }
             "play" => {
-                app.play_hoops();
+                app.play_game(&id);
                 Ok(())
             }
             "basket-show" | "basket-hide" => {
@@ -1957,7 +1958,7 @@ fn shop_ui(ui: &mut Ui, t: &Theme, app: &mut App, err: &mut String) {
                 Ok(())
             }
             "fetch" => {
-                app.addons.fetch_hoops();
+                app.addons.fetch(&id);
                 Ok(())
             }
             "use" => app.pet.use_pill(&id),

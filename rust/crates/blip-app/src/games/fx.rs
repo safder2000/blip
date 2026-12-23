@@ -70,7 +70,7 @@ pub fn coin(cv: &mut Canvas, cx: i32, cy: i32, p: i32, turn: f64) {
     for (row, line) in sprites::COIN.iter().enumerate() {
         for (col, ch) in line.chars().enumerate() {
             let Some(c) = sprites::coin_color(ch) else { continue };
-            let x = ((col as f64 + 0.5 - 3.0) * w as f64 / 6.0).round() as i32;
+            let x = ((col as f64 + 0.5 - 3.0) * w as f64 / 6.0).floor() as i32;
             cv.rect(cx + x * p, cy + (row as i32 - 3) * p, cx + x * p + p, cy + (row as i32 - 2) * p, c);
         }
     }

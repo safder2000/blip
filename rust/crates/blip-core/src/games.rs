@@ -8,6 +8,28 @@
 
 use serde_json::Value;
 
+/// A game Blip can start, besides what the shop says about it (its item in `coins::ITEMS` has the
+/// same id). Adding a game: an item there, a line here, its program `blip-<id>` in `blip-app`
+/// and its name in `release.yml`; Blip itself needs nothing else.
+#[derive(Clone, Copy, Debug)]
+pub struct Game {
+    pub id: &'static str,
+    /// its icon (`pixfont::icon`) and that icon's colour in the shop
+    pub icon: &'static str,
+    pub color: u32,
+    /// what its score is called: "best 14", "level 7"
+    pub score: &'static str,
+}
+
+pub const GAMES: [Game; 2] = [
+    Game { id: "hoops", icon: "hoop", color: 0xff7a1a, score: "best" },
+    Game { id: "plasma", icon: "bolt", color: 0x7d5cff, score: "level" },
+];
+
+pub fn game(id: &str) -> Option<&'static Game> {
+    GAMES.iter().find(|g| g.id == id)
+}
+
 /// Something that made a shot special, and how many times a plain one it's worth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Trick {

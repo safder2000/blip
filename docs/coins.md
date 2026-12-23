@@ -57,6 +57,9 @@ have paused, one muted line saying why ("Blip is bored", "asleep", "you're away"
 | Crown | head | 1500 |
 | Energy pill | use: +40 Energy now | 20 |
 | Sleep pill | use while asleep: this nap recovers 3× faster | 15 |
+| Basket | thing | 50 |
+| Hoops | game | 4 |
+| Plasma | game | 10 |
 
 Pickaxes replace each other (no selling). One hat and one pair of glasses can be worn at a time;
 the pet chirps once when it puts on something new. Wearables show in every pose except the
@@ -129,6 +132,47 @@ special one (6 at most). The odds come from simulated play with a person's wobbl
 (`hoops/odds.rs`). Up through the hoop and back down again is one shot. The whole ball has to come
 out over the rim: poking it up into the net and falling back is an ordinary basket.
 
+**Plasma** (10 coins). A super-powered slingshot. A chamber of light unfolds on the taskbar; the pet
+runs over, hops into the slingshot floating in it and curls up. Press on it, pull back and hold: it
+charges for about a second, pulling light in, one arc of its ring for every bounce the shot will
+have in it. Let go and the pet is off like a bolt, more than twice as fast as the hardest throw in
+Hoops, leaving a trail of plasma that turns hotter with every bounce and takes over a second to fade.
+Off the walls, and into the portal.
+
+- **Never straight.** Walls, corners, slopes and diamonds are always in the way of the direct shot,
+  so you bank it. Red voids swallow the pet instead of bouncing it.
+- **A portal, not a hoop.** The bolt comes at it from any side, off any wall. A hoop only makes sense
+  from above, with gravity; a glowing round portal reads at a glance from everywhere, and swallowing
+  a bolt of energy is just what a portal would do.
+- **The dots only show the start:** to the first bounce and a little on (the second one on levels 1-3).
+  Working out the rest is the fun. The last miss stays on as a faint line to correct from, and
+  after every 4 misses the dots reach one bounce further, so nobody stays stuck.
+- **Let go too early** and the shot has fewer bounces in it and fizzles out ("HOLD LONGER!").
+- **Levels.** 1-10 are made by hand, one idea at a time. From 11 on they're made up from their own
+  number: walls go up at random and a solver tries every angle, all the way round, until there's a
+  level with a way in that's wide enough to aim for, enough bounces, never a straight shot, and
+  no more than a few lucky angles. Hard levels (11+) need 2-3 bounces and expert ones (21+) leave the
+  least room. The next level comes by itself; next time you go on where you stopped, with the same
+  number of tries.
+- A miss costs nothing: the pet drops, blinks out and is back in the slingshot in half a second.
+
+Right-click or the x stops; drag the chamber by its top edge to put it anywhere, on any screen.
+Buddies see the last level you did. It's its own small program too (`blip-plasma`).
+
+| Shot | Pays |
+| --- | --- |
+| in the portal | 1 |
+| Double bank: 2 bounces | x2 |
+| Triple bank: 3 bounces | x3 |
+| Quad bank: 4 bounces | x4 |
+| Pinball: 5 bounces or more | x5 |
+| First try | x2 |
+| Hard level (11-20) | x2 |
+| Expert level (21 and up) | x3 |
+
+The best one counts, plus 1 when there's more than one ("TRIPLE + FIRST TRY x4"), so 6 at most, the
+same as in Hoops. Levels only go forwards, so a first try can't be had twice.
+
 ### What games pay
 
 All games together give at most 40 coins an hour. Once those are gone you can play on; shots still
@@ -138,6 +182,13 @@ A game tells Blip about every single coin with its own line, `{"coin":1}` (x5: f
 from before trick shots pay one coin a line, so an old Blip with a new game, or the other way
 round, pays exactly what the game showed. New games must do the same: `blip-core/src/games.rs` has
 the rules and the hourly limit, `blip-app/src/games/` the flash, the banner and the coins.
+
+A game that wants to go on next time says how far it has got, `{"keep":"7.2"}` (level 7, 2 tries):
+Blip keeps that text as it is and hands it back with `--keep`.
+
+**Another game** is an item in the shop (`coins::ITEMS`), a line in `games::GAMES` (icon, colour, what
+its score is called), a program `blip-<id>` in `blip-app` and its name in `release.yml`. The menu,
+the shop, the download, buddies and the hourly limit go by that list.
 
 ## Finds shelf
 

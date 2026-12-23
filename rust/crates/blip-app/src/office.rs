@@ -85,8 +85,8 @@ fn profile(app: &App) -> Map<String, Value> {
         m.insert("owned".into(), json!(app.pet.owned()));
         m.insert("pick".into(), json!(app.pet.pick()));
         m.insert("finds".into(), json!(app.pet.finds().len()));
-        if app.pet.best("hoops") > 0 {
-            m.insert("hoops".into(), json!(app.pet.best("hoops")));
+        for g in blip_core::games::GAMES.iter().filter(|g| app.pet.best(g.id) > 0) {
+            m.insert(g.id.into(), json!(app.pet.best(g.id)));
         }
     }
     m

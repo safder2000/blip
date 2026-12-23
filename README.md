@@ -34,7 +34,7 @@ catch. Every pet loves one food and can't stand another, gets muddy (shake it cl
 then catches a cold or eats too many treats; see [docs/care.md](docs/care.md).
 
 A looked-after pet slowly finds and digs up coins while you're at your desk. Spend them in the
-Shop (hats, glasses, pickaxes, pills) and swap wearables with buddies. It never asks for
+Shop (hats, glasses, pickaxes, pills, little games) and swap wearables with buddies. It never asks for
 attention and can be switched off in Settings; see [docs/coins.md](docs/coins.md).
 
 Pets on the same network find each other automatically. To reach teammates elsewhere, paste a

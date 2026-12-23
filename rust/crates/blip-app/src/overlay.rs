@@ -75,6 +75,18 @@ impl Overlay {
         self.pass_clicks(cv, x, y);
     }
 
+    /// Show a small picture big: every pixel of `cv` as p x p. Only what changed is sent, so it
+    /// suits a big window that moves all the time (a game's). Catches every click.
+    #[allow(dead_code)] // (only games use it, not Blip)
+    pub fn present_cells(&mut self, cv: &Canvas, p: i32, x: i32, y: i32) {
+        (self.x, self.y, self.w, self.h) = (x, y, cv.w * p, cv.h * p);
+        if !self.shown {
+            self.shown = self.surface.show(&self.window);
+        }
+        self.surface.present_cells(&cv.px, cv.w, cv.h, p, x, y);
+        self.surface.set_click_through_at_cursor(true);
+    }
+
     /// Like `present` for a picture that's on screen already: only its place may have changed.
     /// Much cheaper, for the many frames where a pet just sits or walks.
     pub fn place(&mut self, cv: &Canvas, x: i32, y: i32) {

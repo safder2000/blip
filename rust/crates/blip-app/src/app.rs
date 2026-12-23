@@ -126,12 +126,14 @@ pub struct App {
     pub addons: crate::addons::Addons,
     /// a game running (its own process), and one waiting for its download
     game: Option<std::process::Child>,
+    /// which one it is
+    game_id: &'static str,
     /// lines the game prints ({"coin":1} per coin, {"score":..} at the end), read on a thread
     game_rx: Option<std::sync::mpsc::Receiver<String>>,
     /// coins this game paid, and where its pet ended up
     game_coins: u64,
     game_end: Option<(u64, f64, f64)>,
-    game_wanted: bool,
+    game_wanted: Option<&'static str>,
     next_coin_uid: u64,
     /// the coin the pet is walking over to
     walking_to: Option<u64>,
@@ -266,10 +268,11 @@ impl App {
             gizmo: None,
             addons: crate::addons::Addons::new(&dir),
             game: None,
+            game_id: "",
             game_rx: None,
             game_coins: 0,
             game_end: None,
-            game_wanted: false,
+            game_wanted: None,
             next_coin_uid: 0,
             walking_to: None,
             pending_dig: None,
@@ -1153,42 +1156,45 @@ impl App {
     }
 
     // ------------------------------------------------ games (add-ons, see addons.rs)
-    /// Start Hoops: download it first if needed (it plays as soon as it's here).
-    pub fn play_hoops(&mut self) {
-        if !self.pet.owns("hoops") || self.game.is_some() || !self.pet.hatched() || self.pet.gone() {
+    /// Start a game: download it first if needed (it plays as soon as it's here).
+    pub fn play_game(&mut self, id: &str) {
+        let Some(id) = blip_core::games::game(id).map(|g| g.id) else { return };
+        if !self.pet.owns(id) || self.game.is_some() || !self.pet.hatched() || self.pet.gone() {
             return;
         }
-        match self.addons.hoops() {
-            crate::addons::State::Ready => self.launch_hoops(),
-            crate::addons::State::Downloading => self.game_wanted = true,
+        match self.addons.state(id) {
+            crate::addons::State::Ready => self.launch_game(id),
+            crate::addons::State::Downloading => self.game_wanted = Some(id),
             _ => {
-                self.addons.fetch_hoops();
-                self.game_wanted = true;
+                self.addons.fetch(id);
+                self.game_wanted = Some(id);
             }
         }
     }
 
-    fn launch_hoops(&mut self) {
+    fn launch_game(&mut self, id: &'static str) {
         crate::basket::hop_out(self);
-        let path = self.addons.hoops_path();
+        let path = self.addons.path(id);
         // the pet's feet: the game's pet starts right there and walks over to the slingshot
         let (x, y) = (self.body.x + self.geo.w as f64 / 2.0, self.body.y + self.geo.h as f64 - 4.0);
         let left = self.pet.game_coins_left(blip_core::now());
         let stage = if self.pet.stage() == "egg" { "baby".to_string() } else { self.pet.stage().to_string() };
         let mut c = std::process::Command::new(&path);
         c.args(["--species", self.pet.species(), "--palette", &self.pet.palette(), "--stage", &stage])
-            .args(["--wear", &self.pet.wearing().join(","), "--best", &self.pet.best("hoops").to_string(), "--at", &format!("{x:.0},{y:.0}")])
+            .args(["--wear", &self.pet.wearing().join(","), "--best", &self.pet.best(id).to_string(), "--at", &format!("{x:.0},{y:.0}")])
             .args(["--coins-left", &left.to_string(), "--coins-hour", &blip_core::coins::GAME_COINS_PER_HOUR.to_string()])
-            .args(["--size", &self.size().to_string()])
-            .args(["--power", &format!("{:.2}", self.cfg.v.get("hoops_power").and_then(Value::as_f64).unwrap_or(0.5))])
+            .args(["--size", &self.size().to_string(), "--keep", &self.pet.game_kept(id)])
             .stdout(std::process::Stdio::piped())
             .stdin(std::process::Stdio::null());
-        if let Ok(extra) = std::env::var("BLIP_HOOPS_ARGS") {
+        if id == "hoops" {
+            c.args(["--power", &format!("{:.2}", self.cfg.v.get("hoops_power").and_then(Value::as_f64).unwrap_or(0.5))]);
+        }
+        if let Ok(extra) = std::env::var(format!("BLIP_{}_ARGS", id.to_uppercase())) {
             c.args(extra.split_whitespace()); // tests: --auto
         }
         match c.spawn() {
             Ok(mut ch) => {
-                crate::log("hoops started");
+                crate::log(&format!("{id} started"));
                 let (tx, rx) = std::sync::mpsc::channel();
                 if let Some(out) = ch.stdout.take() {
                     std::thread::spawn(move || {
@@ -1204,16 +1210,18 @@ impl App {
                 self.game_coins = 0;
                 self.game_end = None;
                 self.game = Some(ch);
+                self.game_id = id;
                 self.menu = None;
             }
             Err(e) => {
-                crate::log(&format!("hoops didn't start: {e}"));
-                self.addons.remove_hoops();
+                crate::log(&format!("{id} didn't start: {e}"));
+                self.addons.remove(id);
             }
         }
     }
 
-    /// What the game said: every coin as it's earned, and its score at the end. Once it has ended
+    /// What the game said: every coin as it's earned, how far it has got (to hand back the next
+    /// time), and its score at the end. Once it has ended
     /// (`last`), wait for the very last of it, so no coin is lost.
     fn game_lines(&mut self, last: bool) {
         let Some(rx) = self.game_rx.as_ref() else { return };
@@ -1228,10 +1236,12 @@ impl App {
             let coins = blip_core::games::coins_in(&v);
             if coins > 0 {
                 self.game_coins += self.pet.game_coins(coins, blip_core::now());
+            } else if let Some(what) = v.get("keep").and_then(Value::as_str) {
+                self.pet.game_keep(self.game_id, what);
             } else if let Some(score) = v.get("score").and_then(Value::as_u64) {
                 let f = |k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN);
                 self.game_end = Some((score.min(9999), f("x"), f("y")));
-                if let Some(pw) = v.get("power").and_then(Value::as_f64) {
+                if let (Some(pw), "hoops") = (v.get("power").and_then(Value::as_f64), self.game_id) {
                     self.cfg.set("hoops_power", json!((pw.clamp(0.0, 1.0) * 100.0).round() / 100.0));
                 }
             }
@@ -1240,13 +1250,17 @@ impl App {
 
     /// Start a wanted game once it's downloaded; when one ends, pay out and bring the pet back.
     fn game_tick(&mut self) {
-        match self.addons.hoops() {
-            crate::addons::State::Ready if self.game_wanted => {
-                self.game_wanted = false;
-                self.launch_hoops();
+        if let Some(id) = self.game_wanted {
+            match self.addons.state(id) {
+                crate::addons::State::Ready => {
+                    self.game_wanted = None;
+                    if self.game.is_none() {
+                        self.launch_game(id);
+                    }
+                }
+                crate::addons::State::Failed(_) => self.game_wanted = None,
+                _ => {}
             }
-            crate::addons::State::Failed(_) => self.game_wanted = false,
-            _ => {}
         }
         if self.game.is_none() {
             return;
@@ -1261,8 +1275,9 @@ impl App {
         self.game = None;
         self.game_rx = None;
         let (score, x, y) = self.game_end.take().unwrap_or((0, f64::NAN, f64::NAN));
-        let best = self.pet.game_best("hoops", score);
-        crate::log(&format!("hoops over: {score} baskets, +{} coins, best {}", self.game_coins, self.pet.best("hoops")));
+        let id = self.game_id;
+        let best = self.pet.game_best(id, score);
+        crate::log(&format!("{id} over: score {score}, +{} coins, best {}", self.game_coins, self.pet.best(id)));
         if x.is_finite() && y.is_finite() {
             let (work, scale) = platform::work_area_at(x, y);
             self.work = work;
@@ -1715,8 +1730,10 @@ impl App {
         if self.cfg.menu_on("wander") {
             extra.push(Item::toggle("walk", "Wander around", self.body.wander, "wander"));
         }
-        if self.coins_on() && pet.owns("hoops") {
-            extra.push(Item::row("hoop", "Hoops", "game:hoops"));
+        if self.coins_on() {
+            for g in blip_core::games::GAMES.iter().filter(|g| pet.owns(g.id)) {
+                extra.push(Item::row(g.icon, blip_core::coins::item(g.id).map_or(g.id, |i| i.name), &format!("game:{}", g.id)));
+            }
         }
         if self.cfg.menu_on("music") {
             let b = |icon: &'static str, label: &str, cmd: &str| Tool { icon, label: label.into(), cmd: cmd.into(), badge: String::new() };
@@ -2066,7 +2083,7 @@ impl App {
                     self.want_window.push("newpet".into());
                 }
             }
-            ["game", "hoops"] => self.play_hoops(),
+            ["game", id] => self.play_game(id),
             ["hide"] => self.set_visible(false),
             ["show"] => self.set_visible(true),
             ["quit"] => {

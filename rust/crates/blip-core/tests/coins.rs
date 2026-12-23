@@ -132,3 +132,36 @@ fn every_game_has_its_own_best() {
     assert_eq!(p.best("plasma"), 0);
     assert!(p.game_best("plasma", 3) && p.best("plasma") == 3 && p.best("hoops") == 14);
 }
+
+#[test]
+fn a_game_goes_on_where_it_was_left() {
+    let mut p = grown_pet("keep");
+    assert_eq!(p.game_kept("plasma"), "");
+    p.game_keep("plasma", "7.2");
+    p.game_keep("hoops", "x");
+    assert_eq!(p.game_kept("plasma"), "7.2");
+    // (nothing endless)
+    p.game_keep("plasma", &"9".repeat(65));
+    assert_eq!(p.game_kept("plasma"), "7.2");
+}
+
+/// A coin in Hoops, one in Plasma: the same hour, the same limit, never one more.
+#[test]
+fn games_in_turn_never_pay_more_than_the_hour_allows() {
+    use blip_core::games::Purse;
+    let mut p = grown_pet("turns");
+    let (t, before) = (3600.0 * 1000.0 + 5.0, p.coins());
+    let mut shown = 0;
+    for round in 0..12 {
+        let now = t + round as f64 * 60.0;
+
+        // each time a game starts, Blip tells it what's left
+        let mut purse = Purse::new(p.game_coins_left(now), Some(blip_core::coins::GAME_COINS_PER_HOUR), now);
+        for shot in 0..3 {
+            let n = purse.take(1 + (shot + round as u64) % 6, now);
+            shown += n;
+            assert_eq!(p.game_coins(n, now), n, "a coin it showed is a coin paid");
+        }
+    }
+    assert_eq!((shown, p.coins() - before), (blip_core::coins::GAME_COINS_PER_HOUR, blip_core::coins::GAME_COINS_PER_HOUR));
+}

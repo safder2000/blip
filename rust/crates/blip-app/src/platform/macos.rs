@@ -14,7 +14,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::msg_send;
 use objc2_app_kit::{NSEvent, NSScreen, NSView};
-use objc2_foundation::MainThreadMarker;
+use objc2_foundation::{MainThreadMarker, NSString};
 use std::sync::Arc;
 
 pub struct Surface {
@@ -74,10 +74,20 @@ impl Surface {
 
     /// Show `pixels` (premultiplied 0xAARRGGBB, w x h physical) with the top-left at (x, y) physical.
     pub fn present(&mut self, pixels: &[u32], w: i32, h: i32, x: i32, y: i32) {
+        self.put(pixels, w, h, 1, x, y);
+    }
+
+    /// Show a small picture big: w x h `cells`, each p x p physical pixels. macOS blows it up.
+    #[allow(dead_code)] // (only games use it, not Blip)
+    pub fn present_cells(&mut self, cells: &[u32], w: i32, h: i32, p: i32, x: i32, y: i32) {
+        self.put(cells, w, h, p, x, y);
+    }
+
+    fn put(&mut self, pixels: &[u32], w: i32, h: i32, p: i32, x: i32, y: i32) {
         self.scale = self.window.scale_factor();
-        self.last = Some((x, y, w, h, self.scale));
+        self.last = Some((x, y, w * p, h * p, self.scale));
         self.placed = std::time::Instant::now();
-        let _ = self.window.request_inner_size(winit::dpi::PhysicalSize::new(w as u32, h as u32));
+        let _ = self.window.request_inner_size(winit::dpi::PhysicalSize::new((w * p) as u32, (h * p) as u32));
         self.window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
         let bytes: Vec<u8> = pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
         let provider = CGDataProvider::from_buffer(Arc::new(bytes));
@@ -96,6 +106,11 @@ impl Surface {
         unsafe {
             let layer: *mut AnyObject = msg_send![&*self.view, layer];
             if !layer.is_null() {
+                if p > 1 {
+                    // the layer stretches the picture over the window: keep its pixels square
+                    let nearest = NSString::from_str("nearest"); // kCAFilterNearest
+                    let _: () = msg_send![layer, setMagnificationFilter: &*nearest];
+                }
                 let contents = image.as_ptr() as *mut AnyObject;
                 let _: () = msg_send![layer, setContents: contents];
                 let _: () = msg_send![layer, setContentsScale: self.scale];

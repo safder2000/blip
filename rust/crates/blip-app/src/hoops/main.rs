@@ -1325,4 +1325,5 @@ fn main() {
     let Ok(event_loop) = builder.build() else { return };
     let mut runner = Runner { game: None, reported: false };
     let _ = event_loop.run_app(&mut runner);
+    games::film::done();
 }

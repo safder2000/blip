@@ -9,13 +9,13 @@ use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, MonitorFromPoint, ReleaseDC,
     SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
-    GetMonitorInfoW, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, HBITMAP, HDC, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, UpdateLayeredWindow, GWL_EXSTYLE, SW_HIDE, SW_SHOWNOACTIVATE,
-    ULW_ALPHA, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    GetCursorPos, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, UpdateLayeredWindow, UpdateLayeredWindowIndirect, GWL_EXSTYLE, SW_HIDE, SW_SHOWNOACTIVATE,
+    ULW_ALPHA, UPDATELAYEREDWINDOWINFO, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 pub struct Surface {
@@ -27,6 +27,94 @@ pub struct Surface {
     last: Option<(i32, i32, i32, i32, u64)>,
     /// where the window is (moved with SetWindowPos, not UpdateLayeredWindow)
     at: Option<(i32, i32)>,
+    /// the picture kept between frames, for `present_cells`
+    #[allow(dead_code)] // (only games use it, not Blip)
+    cells: Option<Cells>,
+}
+
+const BLEND: BLENDFUNCTION = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+
+/// A w x h bitmap for a window's picture, top row first; its pixels are at the pointer.
+unsafe fn bitmap(dc: HDC, w: i32, h: i32) -> (HBITMAP, *mut u32) {
+    let mut info: BITMAPINFO = std::mem::zeroed();
+    info.bmiHeader = BITMAPINFOHEADER {
+        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: w,
+        biHeight: -h, // top-down rows
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB,
+        ..std::mem::zeroed()
+    };
+    let mut bits: *mut core::ffi::c_void = null_mut();
+    let bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    (bmp, bits as *mut u32)
+}
+
+/// A small picture shown big (every pixel p x p), kept between frames so that only the part that
+/// changed is blown up and sent to the screen.
+#[allow(dead_code)] // (only games use it, not Blip)
+struct Cells {
+    dc: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    bits: *mut u32,
+    w: i32,
+    h: i32,
+    p: i32,
+    last: Vec<u32>,
+}
+
+#[allow(dead_code)] // (only games use it, not Blip)
+impl Cells {
+    fn new(w: i32, h: i32, p: i32) -> Option<Cells> {
+        unsafe {
+            let dc = CreateCompatibleDC(null_mut());
+            let (bmp, bits) = bitmap(dc, w * p, h * p);
+            if bmp.is_null() || bits.is_null() {
+                DeleteDC(dc);
+                return None;
+            }
+            let old = SelectObject(dc, bmp);
+            Some(Cells { dc, bmp, old, bits, w, h, p, last: vec![0; (w * h) as usize] })
+        }
+    }
+
+    /// Bring the big picture up to date: the part that changed, in screen pixels.
+    fn draw(&mut self, cells: &[u32]) -> Option<RECT> {
+        let (w, p) = (self.w as usize, self.p as usize);
+        let wide = w * p;
+        // (its pixels: w*p x h*p of them, made in `new`, and nobody else's)
+        let bits = unsafe { std::slice::from_raw_parts_mut(self.bits, wide * self.h as usize * p) };
+        let (mut x0, mut x1, mut y0, mut y1) = (w, 0, usize::MAX, 0);
+        for (y, (new, old)) in cells.chunks_exact(w).zip(self.last.chunks_exact_mut(w)).enumerate() {
+            if new == old {
+                continue;
+            }
+            let a = new.iter().zip(old.iter()).position(|(n, o)| n != o).unwrap_or(0);
+            let b = w - new.iter().zip(old.iter()).rev().position(|(n, o)| n != o).unwrap_or(0);
+            old[a..b].copy_from_slice(&new[a..b]);
+            let top = y * p * wide;
+            for (big, c) in bits[top + a * p..top + b * p].chunks_exact_mut(p).zip(&new[a..b]) {
+                big.fill(*c);
+            }
+            for i in 1..p {
+                bits.copy_within(top + a * p..top + b * p, top + i * wide + a * p);
+            }
+            (x0, x1, y0, y1) = (x0.min(a), x1.max(b), y0.min(y), y + 1);
+        }
+        (y1 > 0).then(|| RECT { left: (x0 * p) as i32, top: (y0 * p) as i32, right: (x1 * p) as i32, bottom: (y1 * p) as i32 })
+    }
+}
+
+impl Drop for Cells {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bmp);
+            DeleteDC(self.dc);
+        }
+    }
 }
 
 impl Surface {
@@ -36,7 +124,7 @@ impl Surface {
             RawWindowHandle::Win32(h) => h.hwnd.get() as HWND,
             _ => unreachable!("not a Win32 window"),
         };
-        let s = Surface { hwnd, failures: 0, no_activate: false, last: None, at: None };
+        let s = Surface { hwnd, failures: 0, no_activate: false, last: None, at: None, cells: None };
         s.ensure_layered();
         s
     }
@@ -111,32 +199,15 @@ impl Surface {
         unsafe {
             let screen = GetDC(null_mut());
             let dc = CreateCompatibleDC(screen);
-            let mut info: BITMAPINFO = std::mem::zeroed();
-            info.bmiHeader = BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h, // top-down rows
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..std::mem::zeroed()
-            };
-            let mut bits: *mut core::ffi::c_void = null_mut();
-            let bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            let (bmp, bits) = bitmap(dc, w, h);
             if !bmp.is_null() && !bits.is_null() {
                 // u32 0xAARRGGBB is B,G,R,A in memory: exactly what a 32-bit DIB wants
-                std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u32, (w * h) as usize);
+                std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits, (w * h) as usize);
                 let old = SelectObject(dc, bmp);
-                let blend = BLENDFUNCTION {
-                    BlendOp: AC_SRC_OVER as u8,
-                    BlendFlags: 0,
-                    SourceConstantAlpha: 255,
-                    AlphaFormat: AC_SRC_ALPHA as u8,
-                };
                 let _ = (x, y);
                 let size = SIZE { cx: w, cy: h };
                 let src = POINT { x: 0, y: 0 };
-                if UpdateLayeredWindow(self.hwnd, screen, std::ptr::null(), &size, dc, &src, 0, &blend, ULW_ALPHA) == 0 {
+                if UpdateLayeredWindow(self.hwnd, screen, std::ptr::null(), &size, dc, &src, 0, &BLEND, ULW_ALPHA) == 0 {
                     self.failures += 1;
                 }
                 if std::env::var_os("BLIP_DEBUG_ULW").is_some() {
@@ -149,6 +220,52 @@ impl Surface {
             }
             DeleteDC(dc);
             ReleaseDC(null_mut(), screen);
+        }
+    }
+
+    /// Show a small picture big: w x h `cells` (colours like `present`), each p x p pixels. Only
+    /// what changed since the last time is sent, so a big lively picture stays cheap.
+    #[allow(dead_code)] // (only games use it, not Blip)
+    pub fn present_cells(&mut self, cells: &[u32], w: i32, h: i32, p: i32, x: i32, y: i32) {
+        self.ensure_layered();
+        let (bw, bh) = (w * p, h * p);
+        let mut rect: RECT = unsafe { std::mem::zeroed() };
+        let resized = unsafe { GetWindowRect(self.hwnd, &mut rect) } != 0 && (rect.right - rect.left != bw || rect.bottom - rect.top != bh);
+        let new = self.cells.as_ref().map_or(true, |c| (c.w, c.h, c.p) != (w, h, p));
+        if new {
+            self.cells = Cells::new(w, h, p);
+        }
+        let Some(c) = &mut self.cells else { return };
+        // (moved and sized the ordinary way: see `present`)
+        if self.at != Some((x, y)) || new || resized {
+            let flags = if new || resized { 0 } else { SWP_NOSIZE };
+            unsafe { SetWindowPos(self.hwnd, null_mut(), x, y, bw, bh, flags | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE) };
+            self.at = Some((x, y));
+        }
+        self.last = Some((x, y, bw, bh, 0));
+        let dirty = c.draw(cells);
+        if dirty.is_none() && !new && !resized {
+            return;
+        }
+        let (size, src) = (SIZE { cx: bw, cy: bh }, POINT { x: 0, y: 0 });
+        let all = RECT { left: 0, top: 0, right: bw, bottom: bh };
+        let dirty = if new || resized { all } else { dirty.unwrap_or(all) };
+        let info = UPDATELAYEREDWINDOWINFO {
+            cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+            hdcDst: null_mut(),
+            pptDst: std::ptr::null(),
+            psize: &size,
+            hdcSrc: c.dc,
+            pptSrc: &src,
+            crKey: 0,
+            pblend: &BLEND,
+            dwFlags: ULW_ALPHA,
+            prcDirty: &dirty,
+        };
+        if unsafe { UpdateLayeredWindowIndirect(self.hwnd, &info) } == 0 {
+            // (sent whole the next time)
+            self.failures += 1;
+            self.cells = None;
         }
     }
 
