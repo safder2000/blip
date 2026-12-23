@@ -37,6 +37,15 @@ A looked-after pet slowly finds and digs up coins while you're at your desk. Spe
 Shop (hats, glasses, pickaxes, pills, little games) and swap wearables with buddies. It never asks for
 attention and can be switched off in Settings; see [docs/coins.md](docs/coins.md).
 
+The games are played right on the desktop, over whatever is open. **Plasma**: charge up and bank your
+pet off the edges of the screen into the portal.
+
+![Plasma: the pet shoots across the desktop as a bolt of plasma, bounces three times and goes into the portal](assets/plasma.gif)
+
+**Hoops**: sling it through the hoop, the harder the shot the better.
+
+![Hoops: the pet is slung backwards off the wall and goes up through the hoop from below](assets/hoops.gif)
+
 Pets on the same network find each other automatically. To reach teammates elsewhere, paste a
 server's invite link in Settings → Office → Online server. To host your own server, see [SERVER.md](SERVER.md).
 
