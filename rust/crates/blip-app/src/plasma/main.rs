@@ -8,17 +8,18 @@
 //! The game is played on the desktop itself: only its own things are drawn, everything else shows
 //! and can be clicked as always. With more than one screen it can use all of them (the bolt flies
 //! from one to the next), and there's a box to play in instead: a window of its own. Both are in the
-//! little menu by the score. Drag the slingshot by its post to put it on the other side or another
+//! little menu by the score, and so is the game's own sound switch. Drag the slingshot by its post to put it on the other side or another
 //! screen, the box by its top edge.
 //!
 //! The way in is never straight. A few dots show how the shot starts, the rest is yours to work
 //! out; whatever the level and the screen, there's a way (`levels`, checked by `world::solve`).
 //!
 //! Getting in pays 1 coin; more bounces, the first try and harder levels pay more
-//! (`levels::tricks`, `blip_core::games`), celebrated like Hoops' trick shots (`games::fx`).
+//! (`levels::tricks`, `blip_core::games`), celebrated like Hoops' trick shots (`games::fx`). A shot sounds like a little tune (`tunes`), if
+//! Blip's sound is on (`games::sound`).
 //!
 //!     blip-plasma --species bunny --palette peach --stage adult --wear party --coins-left 20
-//!                 --coins-hour 40 --at X,Y --keep "7.2 b1.0"
+//!                 --coins-hour 40 --at X,Y --keep "7.2 b1.0" --sound 60
 //!
 //! Prints a line of JSON for every single coin, {"coin":1}; {"keep":"7.2 b1.0"} whenever it has got
 //! further or is played another way (`kept`), which Blip hands back the next time; and one when it
@@ -46,6 +47,7 @@ mod draw;
 mod kept;
 mod levels;
 mod place;
+mod tunes;
 mod world;
 
 use std::thread::JoinHandle;
@@ -58,6 +60,7 @@ use blip_pet::sprites::GH;
 use blip_ui::Canvas;
 use draw::{Held, Stage, CYAN, DIM};
 use games::fx::{self, color, fill, mix, text, Show, OUT};
+use games::sound::Sound;
 use games::{pay, say, Flags, Pet};
 use kept::Kept;
 use overlay::Overlay;
@@ -129,6 +132,7 @@ enum Phase {
 
 struct Game {
     pet: Pet,
+    sound: Sound,
     size: f64,
     /// the screens there are, when they were last looked at, and made-up ones for tests
     screens: Vec<Screen>,
@@ -256,6 +260,7 @@ fn within(a: &Area, x: f64, y: f64) -> bool {
 enum Choice {
     InBox,
     AllScreens,
+    Sound,
 }
 
 impl Game {
@@ -284,6 +289,7 @@ impl Game {
         let small = |clicks: bool| Overlay::new(el, 10, 10, home.work.left as i32, home.work.top as i32, clicks);
         let mut g = Game {
             pet: Pet::from(f),
+            sound: Sound::new(f, kept.mute),
             size: f.size(),
             looked: 0.0,
             fakes,
@@ -639,7 +645,13 @@ impl Game {
                 }
             }
         }
-        self.shown = self.paid - self.show.as_ref().map_or(0, |s| s.coins - s.arrived(now));
+        let shown = self.paid - self.show.as_ref().map_or(0, |s| s.coins - s.arrived(now));
+        if std::mem::replace(&mut self.shown, shown) < shown && self.show.is_some() {
+            self.sound.play("coin", &tunes::coin());
+        }
+        if self.phase != Phase::Charging {
+            tunes::hum_stops(&mut self.sound);
+        }
         if now >= self.next_frame {
             self.frame = self.frame.wrapping_add(1);
             self.next_frame = now + if self.phase == Phase::Coming { 0.06 } else { 0.25 };
@@ -739,12 +751,16 @@ impl Game {
             self.charge = (self.charge + dt / CHARGE).min(1.0);
             let (x, y) = self.held();
             let pips = self.energy(self.charge);
+            if self.charge >= 1.0 && was < 1.0 {
+                self.full_at = now;
+            }
+            tunes::hum(&mut self.sound, self.charge, if self.charge >= 1.0 { now - self.full_at } else { 0.0 });
             if pips > self.energy(was) {
+                self.sound.play("loaded", &tunes::loaded(pips));
                 // one more bounce in it
                 let full = self.charge >= 1.0;
                 self.stage.ring(x, y, if full { 30.0 } else { 19.0 }, if full { 0.4 } else { 0.28 }, if full { 0xffffff } else { CYAN });
                 if full {
-                    self.full_at = now;
                     self.stage.shake(1.6);
                 }
             }
@@ -792,6 +808,8 @@ impl Game {
         let d = self.dir();
         self.stage.spray(sx, sy, (8.0 + 22.0 * self.charge) as u32, Some((-d.0, -d.1)), 90.0 + 130.0 * self.charge, CYAN);
         self.stage.shake(1.0 + 2.2 * self.charge);
+        tunes::hum_stops(&mut self.sound);
+        self.sound.play("zap", &tunes::zap(self.charge));
         if !weak {
             self.flash = (now, CYAN);
         }
@@ -826,6 +844,7 @@ impl Game {
             match e {
                 Ev::Bounce { at, n, .. } => {
                     self.hold = HIT;
+                    self.sound.play("bounce", &tunes::bounce(self.bolt.bounces));
                     // each a little stronger than the last, and none as big as the portal
                     let k = ((self.bolt.bounces - 1) as f64 / 4.0).min(1.0);
                     self.stage.bounce(&self.level, at, n, to, (self.bolt.dx, self.bolt.dy), k, self.hue());
@@ -839,6 +858,7 @@ impl Game {
                 }
                 Ev::In => {
                     self.stage.shake(1.0);
+                    self.sound.play("swallow", &tunes::swallow());
                     self.go(Phase::Gulped, now);
                     return;
                 }
@@ -859,6 +879,7 @@ impl Game {
     fn lost(&mut self, at: (f64, f64), n: (f64, f64), void: bool, now: f64) {
         self.ghost = std::mem::take(&mut self.flown);
         self.fell = (self.bolt.x, self.bolt.y, void);
+        self.sound.play("fizzle", &tunes::fizzle(void));
         if void {
             self.stage.ring(at.0, at.1, 18.0, 0.4, 0xff2f5e);
             self.stage.burn(at, at, 13.0, 0.9, 7);
@@ -877,6 +898,7 @@ impl Game {
         let coins = pay(&mut self.purse, reward.times);
         self.paid += coins;
         let big = reward.times as f64;
+        self.sound.play("chord", &tunes::chord(reward.times));
         let (x, y) = self.level.portal;
         let c = color(reward.times);
         self.stage.quiet();
@@ -1002,12 +1024,25 @@ impl Game {
                 (self.n, self.tries) = *self.kept.level();
             }
             Choice::AllScreens => self.kept.all_screens = !self.kept.all_screens,
+            Choice::Sound => {}
         }
         log(&format!("{c:?}: in the box {}, all screens {}", self.kept.in_box, self.kept.all_screens));
         self.keep();
         let (x, y) = self.on_screen(self.level.sling.0, self.level.sling.1);
         self.lay_out(place::nearest(&self.screens, x, y), self.place.court.flip, now);
         self.settle(false, now);
+    }
+
+    /// The game's own sound on or off. Whether there is any is up to Blip.
+    fn switch_sound(&mut self) {
+        if self.sound.blip_silent() {
+            return;
+        }
+        self.kept.mute = !self.kept.mute;
+        self.sound.mute(self.kept.mute);
+        self.sound.play("switch", &tunes::bounce(3));
+        log(&format!("sound {}", if self.kept.mute { "off" } else { "on" }));
+        self.keep();
     }
 
     /// The left button went down on one of the game's windows.
@@ -1022,7 +1057,11 @@ impl Game {
         let now = self.now();
         self.lively = now;
         if let Some((_, c)) = self.rows.iter().find(|r| within(&r.0, mx, my)) {
-            self.change = Some(*c);
+            if *c == Choice::Sound {
+                self.switch_sound(); // (no need to wait for anything)
+            } else {
+                self.change = Some(*c);
+            }
             self.rows.clear();
             return;
         }
@@ -1315,8 +1354,8 @@ impl Game {
         let home = place::nearest(&self.screens, self.place.home.work.left + 9.0, self.place.home.work.bottom - 9.0);
         // (all screens: only for who has more than one, and not in the box)
         let several = !self.boxed() && place::reachable(&self.screens, home, self.geo.p) > 1;
-        let choices: &[Choice] = if several { &[Choice::AllScreens, Choice::InBox] } else { &[Choice::InBox] };
-        let widest = choices.iter().map(|c| text_width(c.name(), q)).max().unwrap_or(0);
+        let choices: &[Choice] = if several { &[Choice::AllScreens, Choice::InBox, Choice::Sound] } else { &[Choice::InBox, Choice::Sound] };
+        let widest = choices.iter().map(|c| text_width(self.name(*c), q)).max().unwrap_or(0);
         let (w, h) = (widest + 30 * q, (choices.len() as i32 * 13 + 5) * q);
         let work = self.place.home.work;
         // above the button on the desktop; in the box below it, and inside
@@ -1324,6 +1363,15 @@ impl Game {
         let x = x.clamp(work.left as i32 + q, (work.right as i32 - w - q).max(work.left as i32 + q));
         let y = if self.boxed() { self.gear.3 + q } else { self.gear.1 - h - 2 * q };
         self.rows = choices.iter().enumerate().map(|(i, c)| ((x, y + (2 + 13 * i as i32) * q, x + w, y + (15 + 13 * i as i32) * q), *c)).collect();
+    }
+
+    fn name(&self, c: Choice) -> &'static str {
+        match c {
+            Choice::InBox => "Play in a box",
+            Choice::AllScreens => "Use all my screens",
+            Choice::Sound if self.sound.blip_silent() => "Sound is off in Blip",
+            Choice::Sound => "Sound",
+        }
     }
 
     fn draw_menu(&mut self) {
@@ -1348,18 +1396,20 @@ impl Game {
             let (ry, on) = (a.1 - y, match c {
                 Choice::InBox => self.kept.in_box,
                 Choice::AllScreens => self.kept.all_screens,
+                Choice::Sound => !self.sound.silent(),
             });
-            let over = within(a, mx, my);
+            let works = *c != Choice::Sound || !self.sound.blip_silent();
+            let over = works && within(a, mx, my);
             if over {
                 fill(&mut cv, 3 * q, ry + q, w - 3 * q, ry + 13 * q, 0x3a2c90, 255);
             }
-            text(&mut cv, 6 * q, ry + 4 * q, c.name(), q, 0xffffff, 255);
+            text(&mut cv, 6 * q, ry + 4 * q, self.name(*c), q, if works { 0xffffff } else { DIM }, 255);
             // a little switch
             let sx = w - 18 * q;
             fill(&mut cv, sx, ry + 4 * q, sx + 12 * q, ry + 11 * q, OUT, 255);
             fill(&mut cv, sx + q, ry + 5 * q, sx + 11 * q, ry + 10 * q, if on { 0x2fb8d6 } else { 0x4a4488 }, 255);
             let k = if on { sx + 6 * q } else { sx + q };
-            fill(&mut cv, k, ry + 5 * q, k + 5 * q, ry + 10 * q, 0xffffff, 255);
+            fill(&mut cv, k, ry + 5 * q, k + 5 * q, ry + 10 * q, if works { 0xffffff } else { DIM }, 255);
         }
         self.menu.present(&cv, x, y);
         games::film::shot("menu", Some(&cv), x, y, 1);
@@ -1578,14 +1628,6 @@ impl Game {
     }
 }
 
-impl Choice {
-    fn name(self) -> &'static str {
-        match self {
-            Choice::InBox => "Play in a box",
-            Choice::AllScreens => "Use all my screens",
-        }
-    }
-}
 
 /// A little cogwheel: the menu.
 fn gear(cv: &mut Canvas, x: i32, y: i32, q: i32, c: u32) {
@@ -1673,6 +1715,7 @@ impl ApplicationHandler for Runner {
             g.tick();
             if g.done {
                 if !std::mem::replace(&mut self.reported, true) {
+                    g.sound.done();
                     say(&format!("{{\"score\":{},\"shots\":{},\"x\":{:.0},\"y\":{:.0}}}", g.cleared, g.shots, g.px, g.place.home.work.bottom - 2.0));
                 }
                 el.exit();

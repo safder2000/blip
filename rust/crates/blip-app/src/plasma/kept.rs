@@ -8,13 +8,15 @@ pub struct Kept {
     pub boxed: (u32, u32),
     pub in_box: bool,
     pub all_screens: bool,
+    /// no sound from this game, whatever Blip says
+    pub mute: bool,
 }
 
 impl Kept {
-    /// "7.2 b3.1 box all": level 7 on the desktop after 2 tries, level 3 in the box after 1;
-    /// playing in the box; on all screens when on the desktop.
+    /// "7.2 b3.1 box all mute": level 7 on the desktop after 2 tries, level 3 in the box after 1;
+    /// playing in the box; on all screens when on the desktop; its own sound off.
     pub fn read(line: &str) -> Kept {
-        let mut k = Kept { desk: (1, 0), boxed: (1, 0), in_box: false, all_screens: false };
+        let mut k = Kept { desk: (1, 0), boxed: (1, 0), in_box: false, all_screens: false, mute: false };
         let level = |s: &str| {
             let mut it = s.split('.').map(|x| x.parse::<u32>().unwrap_or(0).min(9999));
             (it.next().unwrap_or(1).max(1), it.next().unwrap_or(0))
@@ -23,6 +25,7 @@ impl Kept {
             match word {
                 "box" => k.in_box = true,
                 "all" => k.all_screens = true,
+                "mute" => k.mute = true,
                 w if w.starts_with(|c: char| c.is_ascii_digit()) => k.desk = level(w),
                 w if w.starts_with('b') => k.boxed = level(&w[1..]),
                 _ => {}
@@ -33,7 +36,8 @@ impl Kept {
 
     pub fn line(&self) -> String {
         let (d, b) = (self.desk, self.boxed);
-        format!("{}.{} b{}.{}{}{}", d.0, d.1, b.0, b.1, if self.in_box { " box" } else { "" }, if self.all_screens { " all" } else { "" })
+        let word = |on: bool, w: &'static str| if on { w } else { "" };
+        format!("{}.{} b{}.{}{}{}{}", d.0, d.1, b.0, b.1, word(self.in_box, " box"), word(self.all_screens, " all"), word(self.mute, " mute"))
     }
 
     /// Where it is the way it's played now.
@@ -56,10 +60,14 @@ mod tests {
         k.all_screens = true;
         assert_eq!(k.line(), "7.2 b3.1 box all");
         assert_eq!(Kept::read(&k.line()), k);
+        assert!(!k.mute, "a line from before there was sound");
+        k.mute = true;
+        assert_eq!(k.line(), "7.2 b3.1 box all mute");
+        assert_eq!(Kept::read(&k.line()), k);
         // nonsense, or from a version yet to come
-        assert_eq!(Kept::read("0.4 bx 99999999999 what new=3"), Kept { desk: (1, 0), boxed: (1, 0), in_box: false, all_screens: false });
+        assert_eq!(Kept::read("0.4 bx 99999999999 what new=3"), Kept { desk: (1, 0), boxed: (1, 0), in_box: false, all_screens: false, mute: false });
         // (Blip keeps up to 64 characters)
-        let most = Kept { desk: (9999, 9999), boxed: (9999, 9999), in_box: true, all_screens: true };
+        let most = Kept { desk: (9999, 9999), boxed: (9999, 9999), in_box: true, all_screens: true, mute: true };
         assert!(most.line().len() <= 64);
     }
 }

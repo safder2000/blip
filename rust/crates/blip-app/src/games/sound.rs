@@ -27,7 +27,6 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use blip_core::volume::amplitude;
 use blip_core::Rng;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
@@ -264,6 +263,12 @@ struct Says {
     mute: AtomicBool,
 }
 
+/// Blip's volume -> how loud a full sound is. Round notes are softer than Blip's square ones, so
+/// there's a bit more of them; what a game plays is still quieter than Blip's own "ding".
+fn amplitude(volume: f64) -> f32 {
+    1.5 * blip_core::volume::amplitude(volume)
+}
+
 impl Says {
     fn loud(&self) -> f32 {
         if self.mute.load(Ordering::Relaxed) { 0.0 } else { amplitude(self.volume()) }
@@ -394,6 +399,8 @@ fn listen(from: impl std::io::BufRead, says: &Says, out: &Out) {
 const REST: Duration = Duration::from_secs(4);
 /// no speakers: how soon to look again
 const AGAIN: Duration = Duration::from_secs(3);
+/// how often to look whether it should come out of others by now (headphones were plugged in)
+const LOOK: Duration = Duration::from_secs(2);
 
 struct Speakers {
     stream: cpal::Stream,
@@ -402,7 +409,17 @@ struct Speakers {
     broken: Arc<AtomicBool>,
 }
 
+impl Speakers {
+    /// These are gone, or no longer the ones everything else plays on.
+    fn past(&self) -> bool {
+        self.broken.load(Ordering::Relaxed) || cpal::default_host().default_output_device().and_then(|d| d.name().ok()).as_ref() != Some(&self.name)
+    }
+}
+
 fn open(mixer: &Arc<Mutex<Mixer>>) -> Option<Speakers> {
+    if std::env::var_os("BLIP_NO_AUDIO").is_some() {
+        return None; // (tests: a computer without any)
+    }
     let dev = cpal::default_host().default_output_device()?;
     let cfg = dev.default_output_config().ok()?;
     lock(mixer).rate = cfg.sample_rate().0 as f32;
@@ -435,11 +452,13 @@ fn speakers(rx: Receiver<Cmd>) {
     let mut out: Option<Speakers> = None;
     let mut resting = false;
     let mut looked: Option<Instant> = None;
-    let mut heard = Instant::now();
+    let (mut heard, mut checked) = (Instant::now(), Instant::now());
     loop {
         let cmd = if out.is_some() && !resting { rx.recv_timeout(Duration::from_millis(500)) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) };
         match cmd {
             Ok(cmd) => {
+                // (a running sound can wait the few ms this takes, a short one can't)
+                let idle = resting || matches!(cmd, Cmd::Run(..)) && checked.elapsed() > LOOK;
                 {
                     let mut m = lock(&mixer);
                     m.apply(cmd);
@@ -451,20 +470,24 @@ fn speakers(rx: Receiver<Cmd>) {
                     }
                 }
                 heard = Instant::now();
-                if out.as_ref().is_some_and(|o| o.broken.load(Ordering::Relaxed)) {
+                let mut moved = false;
+                if let Some(o) = &out {
+                    if idle {
+                        checked = Instant::now();
+                        moved = o.past();
+                    }
+                    moved |= o.broken.load(Ordering::Relaxed) || resting && !moved && o.stream.play().is_err();
+                }
+                if moved {
                     out = None;
                 }
-                if resting && out.is_some() {
-                    // (other speakers may have been plugged in since)
-                    let now = cpal::default_host().default_output_device().and_then(|d| d.name().ok()).unwrap_or_default();
-                    if !out.as_ref().is_some_and(|o| o.name == now && o.stream.play().is_ok()) {
-                        out = None;
-                    }
-                }
                 resting = false;
-                if out.is_none() && looked.map_or(true, |t| t.elapsed() > AGAIN) {
+                if out.is_none() && (moved || looked.map_or(true, |t| t.elapsed() > AGAIN)) {
                     looked = Some(Instant::now());
                     out = open(&mixer);
+                    // (some take their time: what should have been heard meanwhile is too late now)
+                    let mut m = lock(&mixer);
+                    rx.try_iter().filter(|c| !matches!(c, Cmd::Play(_))).for_each(|c| m.apply(c));
                 }
                 if out.is_none() {
                     lock(&mixer).hush();
@@ -696,7 +719,7 @@ pub mod tests {
         o.stream.pause().unwrap();
         let p = t.elapsed();
         let t = Instant::now();
-        let same = cpal::default_host().default_output_device().and_then(|d| d.name().ok()) == Some(o.name.clone());
+        let same = !o.past();
         let n = t.elapsed();
         let t = Instant::now();
         o.stream.play().unwrap();
