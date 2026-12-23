@@ -553,3 +553,58 @@ pub fn tuck(air: f64) -> f64 {
 fn strength(k: f64) -> f64 {
     ((1.0 - ((k - 0.62) / 0.95).powi(2)) * (1.0 - ((k - 0.99) / 0.03).clamp(0.0, 1.0))).max(0.0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::cars::CARS;
+    use super::super::driver;
+    use super::super::track::Leg;
+    use super::*;
+
+    /// What's sold as a bigger engine is one, in every vehicle; and long springs bounce less.
+    #[test]
+    fn what_you_buy_makes_a_difference() {
+        let t = Track::new(1, (0..3).map(Leg::level).collect());
+        for (car, spec) in CARS.iter().enumerate() {
+            let far = |engine: bool| {
+                let mut s = Sim::new(Setup { engine, ..(car, 0).into() }, 60.0, &t);
+                let mut early = 0.0;
+                for i in 0..960 * 14 {
+                    s.step(&t, true);
+                    if i == 960 * 5 {
+                        early = s.x;
+                    }
+                }
+                (early, s.vx)
+            };
+            let (plain, big) = (far(false), far(true));
+            assert!(big.0 > plain.0 * 1.02 && big.1 > plain.1 * 1.05, "{}: {plain:?} and {big:?}", spec.name);
+            let bounce = |springs: bool| {
+                let mut s = Sim::new(Setup { springs, ..(car, 0).into() }, 400.0, &t);
+                s.y += 45.0;
+                (0..960 * 2).fold(0.0f64, |m, _| {
+                    s.step(&t, false);
+                    m.max(s.vy)
+                })
+            };
+            let (short, long) = (bounce(false), bounce(true));
+            assert!(long < 0.85 * short, "{}: up again with {short}, and with {long}", spec.name);
+        }
+        // and with the pedal down all the time they keep it on its wheels more often
+        let legs: Vec<Leg> = std::thread::scope(|s| {
+            let all: Vec<_> = (0..16u64).map(|i| s.spawn(move || driver::stretch(300 + i, 3 + 7 * (i as u32 % 5)))).collect();
+            all.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let tips = |springs: bool| -> u32 {
+            let legs = &legs;
+            let one = move |car: usize| legs.iter().map(|l| driver::drive(&Track::new(0, vec![l.clone()]), Setup { springs, ..(car, 0).into() }, driver::Style::Flat, 60.0, 9).tipped).sum::<u32>();
+            std::thread::scope(|s| {
+                let all: Vec<_> = (0..CARS.len()).map(|c| s.spawn(move || one(c))).collect();
+                all.into_iter().map(|h| h.join().unwrap()).sum()
+            })
+        };
+        let (short, long) = (tips(false), tips(true));
+        println!("tips over {short} times, with long springs {long}");
+        assert!(long * 10 < short * 9, "{short} and {long}");
+    }
+}

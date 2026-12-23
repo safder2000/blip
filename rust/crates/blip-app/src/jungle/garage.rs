@@ -119,7 +119,7 @@ struct Look {
     front: Layer,
     /// what the big engine puts on top of all that
     big: Layer,
-    /// where the soft springs show: from the body to the wheel
+    /// where the long springs show: from the body to the wheel
     coils: [(f64, f64); 2],
     /// the bars from the body to each wheel: where they start, their colour and how thick
     bars: &'static [(usize, f64, f64, u32, f64)],
@@ -347,7 +347,7 @@ fn motor() -> Layer {
     g
 }
 
-/// A soft spring by itself.
+/// A long spring by itself.
 fn spring() -> Layer {
     let mut g = Layer::new();
     g.block(-1.5, -14.0, 1.5, 14.0, STEEL[1]);

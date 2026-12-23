@@ -54,7 +54,7 @@ pub struct Kept {
 
 impl Kept {
     /// "4k2f9 1230 c1 t2 p3 b4 e s h1f mute": track 4k2f9, 1230 metres, the second vehicle on the
-    /// third kind of tyres in the fourth paint, 4 bananas, the big engine and the soft springs in, and
+    /// third kind of tyres in the fourth paint, 4 bananas, the big engine and the long springs in, and
     /// what had been bought by then. Nothing yet: a new jungle, `seed`.
     pub fn read(line: &str, seed: u64, have: Have) -> Kept {
         let mut k = Kept { seed: seed & 0xffff_ffff, far: 0, on: Setup::default(), bananas: 0, mute: false, have, fresh: false };

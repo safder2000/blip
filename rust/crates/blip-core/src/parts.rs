@@ -49,7 +49,7 @@ pub const PARTS: [Part; 14] = [
     jungle("jungle-buggy", "Buggy", Slot::Car, 1, 80, "Light and quick, flies far."),
     jungle("jungle-bike", "Motorbike", Slot::Car, 3, 160, "The one for backflips."),
     jungle("jungle-truck", "Monster truck", Slot::Car, 2, 300, "Slow, steady, climbs anything."),
-    jungle("jungle-springs", "Soft springs", Slot::Springs, 1, 50, "Softer landings, sits higher."),
+    jungle("jungle-springs", "Long springs", Slot::Springs, 1, 50, "Bounces less, tips over less."),
     jungle("jungle-engine", "Big engine", Slot::Engine, 1, 120, "Pulls harder, goes faster."),
 ];
 

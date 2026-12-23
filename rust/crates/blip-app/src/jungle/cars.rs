@@ -40,16 +40,20 @@ pub fn fitted(on: Setup) -> &'static Car {
         let of = |c: &Car, engine: bool, springs: bool| {
             let mut c = c.clone();
             if engine {
-                // it pulls harder, and every gear reaches further
-                c.pull *= 1.28;
+                // it pulls harder, and every gear reaches further (the light ones would only stand up)
+                c.pull *= if c.drive[1] > 0.0 { 1.28 } else { 1.1 };
                 c.gears = Box::leak(c.gears.iter().map(|g| g * 1.1).collect());
                 c.idle *= 0.94;
             }
             if springs {
                 // a longer way to go down, and softer all along it
-                c.travel *= 1.4;
-                c.sag *= 1.3;
-                c.damp *= 1.05;
+                c.travel *= 1.25;
+                c.sag *= 1.2;
+                c.damp *= 1.3;
+                // (bolted on higher up, or it would sit too high and tip over)
+                for a in &mut c.axles {
+                    a.1 += 1.2;
+                }
             }
             c
         };
@@ -260,7 +264,7 @@ mod tests {
         }
         let (plain, big, soft) = (fitted((0, 0).into()), fitted(Setup { engine: true, ..Setup::default() }), fitted(Setup { springs: true, ..Setup::default() }));
         assert!(big.pull > plain.pull && big.gears.last() > plain.gears.last() && big.travel == plain.travel);
-        assert!(soft.height() > plain.height() + 1.0 && soft.pull == plain.pull);
+        assert!(soft.travel > plain.travel + 1.0 && soft.pull == plain.pull);
     }
 
     #[test]

@@ -9,7 +9,7 @@
 //! first (`driver`). It goes on where you stopped the last time. Tipping over costs nothing but a
 //! moment.
 //!
-//! It comes with the jeep. Other vehicles, tyres, paint, a bigger engine and softer springs are in Blip's
+//! It comes with the jeep. Other vehicles, tyres, paint, a bigger engine and longer springs are in Blip's
 //! shop (`blip_core::parts`), and nothing of it is needed to get through. What you have you change on the
 //! sign in the corner, or by a tap on the vehicle or a wheel while it stands still.
 //!

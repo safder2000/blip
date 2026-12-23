@@ -251,7 +251,8 @@ mod tests {
         });
     }
 
-    /// Hundreds of stretches, near the start and very far on, with every vehicle on every kind of tyres.
+    /// Hundreds of stretches, near the start and very far on, with every vehicle on every kind of tyres,
+    /// and with the big engine and the long springs.
     /// (`BLIP_MANY=n` drives n tracks)
     #[test]
     #[ignore]
@@ -263,13 +264,16 @@ mod tests {
             let t = Track::new(0, vec![l.clone()]);
             let mut lost = vec![];
             let mut top = 0.0f64;
-            for c in 0..CARS.len() {
-                for y in 0..TYRES.len() {
+            for car in 0..CARS.len() {
+                let on = |tyre: usize, engine: bool, springs: bool| Setup { car, tyre, paint: 0, engine, springs };
+                let mix = 1 + (seed as usize + n as usize) % 3;
+                let ways = (0..TYRES.len()).map(|y| on(y, false, false)).chain([on(0, true, false), on(0, false, true), on(0, true, true), on(mix, true, true)]);
+                for on in ways {
                     // (people tip over now and then, and try again)
-                    let d = drive(&t, (c, y), Style::Careful, 60.0, 6);
+                    let d = drive(&t, on, Style::Careful, 60.0, 6);
                     top = top.max(d.top);
                     if !d.done {
-                        lost.push((c, y, ((d.x - l.x0) / LEG * 150.0) as i32));
+                        lost.push((on, ((d.x - l.x0) / LEG * 150.0) as i32));
                     }
                 }
             }
@@ -279,14 +283,16 @@ mod tests {
         for (j, (ok, lost, top)) in jobs.iter().zip(&all) {
             assert!(*ok, "track {}, stretch {}: somebody doesn't get through on plain tyres", j.0, j.1);
             assert!(*top <= crate::track::TOP, "track {}, stretch {}: up to {top}", j.0, j.1);
-            assert!(lost.iter().all(|l| l.1 != 0));
+            assert!(lost.iter().all(|l| l.0.tyre != 0 || l.0.engine || l.0.springs));
             if !lost.is_empty() {
                 stuck += lost.len();
-                println!("track {}, stretch {}: {lost:?}", j.0, j.1);
+                for (o, at) in lost {
+                    println!("track {}, stretch {}: {} t{}{}{} at {at} m", j.0, j.1, CARS[o.car].name, o.tyre, if o.engine { " engine" } else { "" }, if o.springs { " springs" } else { "" });
+                }
             }
         }
-        println!("{} stretches, {} drives, {stuck} got stuck on other tyres", jobs.len(), jobs.len() * 16);
-        assert!(stuck * 200 < jobs.len() * 16, "too often");
+        println!("{} stretches, {} drives, {stuck} got stuck with something from the shop", jobs.len(), jobs.len() * 32);
+        assert!(stuck * 200 < jobs.len() * 32, "too often");
     }
 
     #[test]
