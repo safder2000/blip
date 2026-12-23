@@ -49,6 +49,30 @@ jobs:
       - name: Build the app
         working-directory: rust
         run: cargo build --release -p blip-app
+      - name: Tests of the app and its games
+        working-directory: rust
+        run: cargo test --release -p blip-app
+      - name: Each game plays itself, to the end (Mac)
+        if: runner.os == 'macOS'
+        working-directory: rust
+        run: |
+          for game in hoops plasma; do
+            ./target/release/blip-$game --auto --shots 3 --coins-left 40 --coins-hour 40 --sound 5 > $game.txt & pid=$!
+            for i in $(seq 90); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            if kill -0 $pid 2>/dev/null; then echo "$game didn't end"; kill $pid; exit 1; fi
+            wait $pid; cat $game.txt; grep -q '"score":' $game.txt
+          done
+      - name: Each game plays itself, to the end (Windows)
+        if: runner.os == 'Windows'
+        working-directory: rust
+        shell: pwsh
+        run: |
+          foreach ($game in "hoops", "plasma") {
+            $p = Start-Process ".\target\release\blip-$game.exe" -ArgumentList "--auto --shots 3 --coins-left 40 --coins-hour 40 --sound 5" -PassThru -RedirectStandardOutput "$game.txt"
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Error "$game didn't end"; exit 1 }
+            Get-Content "$game.txt"
+            if (-not (Select-String -Quiet '"score":' "$game.txt")) { Write-Error "$game ended early"; exit 1 }
+          }
       - name: It starts and keeps running (Mac)
         if: runner.os == 'macOS'
         working-directory: rust
