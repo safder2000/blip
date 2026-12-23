@@ -141,6 +141,10 @@ have in it. Let go and the pet is off across the whole screen like a bolt, far f
 hardest throw in Hoops, off the real edges and the walls, leaving a trail of plasma that turns hotter
 with every bounce and takes over a second to fade. Into the portal.
 
+At every bounce the light runs off along the wall both ways, round its corners, a few thin sparks leave
+the way the pet does, and a bright point marks where the path turned. The first bounce of a shot is the
+quietest and each one after it a little stronger; the portal stays the biggest moment.
+
 There's no board and no background: only the game's own things are drawn, over whatever is open, and
 only the slingshot, the pet and the little label by it can be clicked. Everything else goes on
 working as always, right through the walls. The trail has a dark haze around it so it shows on a

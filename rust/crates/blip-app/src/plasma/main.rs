@@ -825,18 +825,16 @@ impl Game {
             self.flown.push(to);
             match e {
                 Ev::Bounce { at, n, .. } => {
-                    let c = color(self.hue() as u64);
                     self.hold = HIT;
-                    self.stage.spray(at.0, at.1, 16, Some(n), 190.0, c);
-                    self.stage.ring(at.0, at.1, 15.0, 0.25, c);
-                    self.stage.shake(1.7);
-                    // the wall lights up along where it was hit
-                    let along = (-n.1 * 13.0, n.0 * 13.0);
-                    self.stage.burn((at.0 - along.0, at.1 - along.1), (at.0 + along.0, at.1 + along.1), 3.2, 0.9, self.hue());
+                    // each a little stronger than the last, and none as big as the portal
+                    let k = ((self.bolt.bounces - 1) as f64 / 4.0).min(1.0);
+                    self.stage.bounce(&self.level, at, n, to, (self.bolt.dx, self.bolt.dy), k, self.hue());
                     if self.bolt.bounces >= 2 {
-                        // what it would be worth now
+                        // what it would be worth now, clear of the corner it makes (it floats up)
                         let b = self.bolt.bounces.min(5);
-                        self.stage.pop(at.0 + n.0 * 12.0, at.1 + n.1 * 12.0, format!("x{b}"), color(b as u64));
+                        let off = if n.1 > 0.5 { 36.0 } else { 26.0 };
+                        let (x, y) = (at.0 + n.0 * off, at.1 + n.1 * off + 6.0 * n.0.abs());
+                        self.stage.pop(x, y.max(self.level.room.top + 14.0), format!("x{b}"), color(b as u64));
                     }
                 }
                 Ev::In => {
@@ -850,9 +848,10 @@ impl Game {
                 }
             }
         }
-        // sparks fall off it as it goes
-        if self.stage.rng.f() < 0.7 {
-            let (x, y, c) = (self.bolt.x, self.bolt.y, color(self.hue() as u64));
+        // sparks fall off it as it goes (not right where it turned: the corner stays clean)
+        let (x, y, c) = (self.bolt.x, self.bolt.y, color(self.hue() as u64));
+        let off = self.flown.last().map_or(0.0, |t| (x - t.0).hypot(y - t.1));
+        if off > 14.0 && self.stage.rng.f() < 0.7 {
             self.stage.spray(x, y, 1, None, 40.0, c);
         }
     }
@@ -1129,6 +1128,7 @@ impl Game {
         draw::portal(&mut cv, &self.place.court, &self.level, now, open, glow);
         self.draw_paths(&mut cv, now);
         self.stage.paint_heat(&mut cv);
+        self.stage.paint_bounces(&mut cv);
         self.draw_sling(&mut cv, now);
         self.draw_ball(&mut cv, now);
         // the puffs where it vanished and where it's popped up
