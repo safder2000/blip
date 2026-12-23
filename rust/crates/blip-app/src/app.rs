@@ -7,14 +7,15 @@ use std::time::Instant;
 use blip_core::config::Config;
 use blip_core::cry::cry;
 use blip_core::notes::{self, Notes};
-use blip_core::pet::{BodyCmd, Ev, Pet, EGG_TIME};
+use blip_core::food;
+use blip_core::pet::{BodyCmd, Ev, Nag, Pet, EGG_TIME};
 use blip_core::timers::{self, Timers};
 use blip_core::{clock, store};
 use blip_pet::body::{Action, Body, Geo, Gesture, Landing, Look, Rect, ANIM, STEP};
 use blip_pet::sprites::Stage;
-use blip_ui::menu::{CareButton, Item, Menu, PetCard, Tool};
+use blip_ui::menu::{CareButton, FoodTile, Item, Menu, PetCard, Tool};
 
-use blip_ui::scene::{self, Frame, Particle};
+use blip_ui::scene::{self, Bit, Frame, Particle};
 use blip_ui::text::Fonts;
 use blip_ui::theme::{self, Theme};
 use blip_ui::Canvas;
@@ -118,6 +119,8 @@ pub struct App {
     coins_floor: Vec<CoinWin>,
     /// the basket from the shop, when it's out on the taskbar
     pub basket: Option<crate::basket::Basket>,
+    /// food lying, flying or dangling about
+    pub pantry: crate::food::Pantry,
     /// Settings -> Keep to an area: its editor, while open
     pub gizmo: Option<crate::area::Gizmo>,
     pub addons: crate::addons::Addons,
@@ -137,6 +140,19 @@ pub struct App {
     /// (next check, a fullscreen app / presentation is in front)
     busy_check: (f64, bool),
     parts: Vec<Particle>,
+    /// mud, water, crumbs: pixels flying off the pet
+    bits: Vec<Bit>,
+    /// a sneeze or a scratch under way, and when it ends; and when the next one is due
+    fit: Option<(&'static str, f64)>,
+    next_fit: f64,
+    /// how the pet is being shaken in the hand, sideways and up-down
+    shake: [Shake; 2],
+    shakes: u32,
+    /// where the pet was one physics step ago, and when the last step was: drawn in between
+    prev: (f64, f64),
+    stepped: f64,
+    /// what the picture on screen was drawn from
+    pic: u64,
     bubble: Option<(String, Option<&'static str>, f64)>,
     board: Option<(String, f64)>,
     food: Option<(&'static str, f64)>,
@@ -156,6 +172,8 @@ pub struct App {
     next_work: f64,
     last_save: f64,
     last_nag: f64,
+    /// how long until it asks again: longer each time while the same need goes on
+    nag_gap: f64,
     pressed: bool,
     modifiers: ModifiersState,
     pub quit: bool,
@@ -173,6 +191,19 @@ pub struct App {
     pub update_state: Option<(&'static str, String)>,
 }
 
+/// Mouse movement along one way while the pet is held, to notice shaking.
+#[derive(Default)]
+struct Shake {
+    at: f64,
+    dir: f64,
+    travel: f64,
+    turned: f64,
+}
+
+/// First asked for again after this many seconds, then twice as long each time, up to NAG_MAX.
+const NAG_FIRST: f64 = 30.0;
+const NAG_MAX: f64 = 20.0 * 60.0;
+
 /// The pet's size setting (Settings -> Size): 0.5 to 2, 1 = normal.
 fn size_of(cfg: &Config) -> f64 {
     let v = cfg.f64("size");
@@ -185,7 +216,12 @@ fn look_of(pet: &Pet) -> Look {
         "adult" => Stage::Adult,
         _ => Stage::Baby,
     };
-    Look { species: pet.species().to_string(), palette: pet.palette(), stage, wear: pet.wearing(), pick: pet.pick() }
+    Look { species: pet.species().to_string(), palette: pet.palette(), stage, wear: pet.wearing(), pick: pet.pick(), mud: pet.mud(), ill: match pet.ill() {
+        "cold" => "cold",
+        "tummy" => "tummy",
+        "itchy" => "itchy",
+        _ => "",
+    } }
 }
 
 impl App {
@@ -226,6 +262,7 @@ impl App {
             poops: vec![],
             coins_floor: vec![],
             basket: None,
+            pantry: Default::default(),
             gizmo: None,
             addons: crate::addons::Addons::new(&dir),
             game: None,
@@ -238,6 +275,14 @@ impl App {
             pending_dig: None,
             busy_check: (0.0, false),
             parts: vec![],
+            bits: vec![],
+            fit: None,
+            next_fit: 0.0,
+            shake: Default::default(),
+            shakes: 0,
+            prev: (f64::NAN, f64::NAN),
+            stepped: 0.0,
+            pic: 0,
             bubble: None,
             board: None,
             food: None,
@@ -257,6 +302,7 @@ impl App {
             next_work: 0.0,
             last_save: 0.0,
             last_nag: 0.0,
+            nag_gap: NAG_FIRST,
             pressed: false,
             modifiers: ModifiersState::empty(),
             quit: false,
@@ -505,10 +551,13 @@ impl App {
         }
         let mut steps = 0;
         while self.next_step <= now && steps < 10 {
+            self.prev = (self.body.x, self.body.y);
             self.physics_step(el, self.next_step);
+            self.stepped = self.next_step;
             self.next_step += STEP;
             steps += 1;
         }
+        self.follow_hand(now);
         if self.next_step < now {
             self.next_step = now + STEP;
         }
@@ -525,6 +574,7 @@ impl App {
         crate::basket::arrived(self);
         crate::basket::tick(self, el);
         crate::area::tick(self);
+        crate::food::tick(self, el);
         self.draw_pet(now);
         self.poop_tick(now);
         self.coin_tick(now);
@@ -569,7 +619,84 @@ impl App {
         }
     }
 
+    /// Seconds until the next tick is worth it: every frame while anything moves fast, every physics
+    /// step on a stroll (each move of a window costs Windows most of a millisecond), ten times a
+    /// second while the pet just sits there (a click or key wakes it at once either way).
+    pub fn wake_in(&self) -> f64 {
+        const FRAME: f64 = 0.015;
+        let moving = self.pressed
+            || (self.body.lively() && !self.body.strolling())
+            || self.menu.is_some()
+            || self.pantry.lively()
+            || crate::basket::lively(self)
+            || self.gizmo.is_some()
+            || self.game.is_some()
+            || self.fit.is_some()
+            || !self.bits.is_empty()
+            || self.poops.iter().any(|p| p.gone_at.is_some())
+            || self.coins_floor.iter().any(|c| c.gone_at.is_some())
+            || self.busy_with_people()
+            || !self.ui_script.is_empty()
+            || self.windows_dirty;
+        if moving {
+            return FRAME;
+        }
+        if self.body.strolling() {
+            return (self.next_step - self.now()).clamp(0.002, STEP);
+        }
+        // the Mac has to keep an eye on the mouse to let clicks through around the pet
+        let idle = if cfg!(target_os = "macos") { 0.04 } else { 0.1 };
+        (self.next_anim.min(self.next_sim) - self.now()).clamp(0.005, idle)
+    }
+
+    /// The pet in the hand follows the mouse every frame (not just every physics step), and being
+    /// shaken about gets it clean.
+    fn follow_hand(&mut self, now: f64) {
+        if !self.pressed || self.body.action != Action::Held {
+            self.shakes = 0;
+            self.shake.iter_mut().for_each(|sh| sh.at = f64::NAN); // no movement yet
+            return;
+        }
+        let (mx, my) = platform::cursor();
+        if !platform::left_button_down() {
+            return; // let go: the next physics step sees to it
+        }
+        self.body.drag(mx, my, now);
+        for (k, at) in [mx, my].into_iter().enumerate() {
+            let sh = &mut self.shake[k];
+            let d = at - std::mem::replace(&mut sh.at, at);
+            if !(d.abs() >= 1.0) {
+                continue; // still, or just picked up
+            }
+            if d.signum() != sh.dir {
+                let quick = sh.travel > 26.0 * self.geo.s && now - sh.turned < 0.4;
+                (sh.dir, sh.travel, sh.turned) = (d.signum(), 0.0, now);
+                if quick {
+                    self.shaken(d.signum() * if k == 0 { 1.0 } else { 0.2 });
+                }
+            }
+            self.shake[k].travel += d.abs();
+        }
+    }
+
+    /// One good shake: dirt flies off the way it was just going; a clean pet only gets dizzy.
+    fn shaken(&mut self, dir: f64) {
+        self.shakes += 1;
+        if let Some(what) = self.pet.shaken() {
+            let colors: &[u32] = if what == "mud" { &[0x74512f, 0x5a3d26, 0x8b5a2b] } else { &[0x9fd8ff, 0xd8f0ff] };
+            let rng = &mut self.pet.rng;
+            scene::fling(&mut self.bits, 6, (16.0, 18.0), (-dir * 34.0, -14.0), 16.0, colors, &mut || rng.f());
+        } else if self.shakes >= 10 {
+            self.body.dizzy = true;
+        }
+    }
+
     fn physics_step(&mut self, el: &ActiveEventLoop, t: f64) {
+        if !self.bits.is_empty() {
+            let p = self.geo.p as f64;
+            let drag = if self.body.action == Action::Held { ((self.body.x - self.prev.0) / p, (self.body.y - self.prev.1) / p) } else { (0.0, 0.0) };
+            scene::fly(&mut self.bits, STEP, drag);
+        }
         if self.pressed {
             let (mx, my) = platform::cursor();
             if platform::left_button_down() {
@@ -670,10 +797,73 @@ impl App {
         if self.pet.asleep() && !self.pet.gone() && self.body.frame % 5 == 0 {
             self.spawn("z", 1);
         }
+        if let (Action::Eat, Some((id, _))) = (self.body.action, self.food) {
+            // crumbs
+            let colors: Vec<u32> = blip_pet::sprites::food(id).iter().filter(|c| !c.3 && c.2 != blip_pet::sprites::col::OUT).map(|c| c.2).collect();
+            if id != "pill" && !colors.is_empty() {
+                let side = self.body.dir as f64;
+                let rng = &mut self.pet.rng;
+                let from = (rng.f() * colors.len() as f64) as usize;
+                scene::fling(&mut self.bits, 2, (16.0 + side * 11.0, 23.0), (side * 3.0, -12.0), 9.0, &colors[from.min(colors.len() - 1)..], &mut || rng.f());
+            }
+        }
+        self.fits(now);
         if self.body.action == Action::Ring && self.body.frame % 2 == 0 {
             self.spawn("bang", 1);
         }
         scene::age(&mut self.parts, self.body.frame);
+    }
+
+    /// What an ailment makes it do now and then: sneeze itself backwards, burp, scratch.
+    fn fits(&mut self, now: f64) {
+        if let Some((kind, end)) = self.fit {
+            if now >= end {
+                self.fit = None;
+                if kind == "sneeze" && matches!(self.body.action, Action::Idle | Action::Walk) {
+                    self.sneeze();
+                }
+            }
+            return;
+        }
+        let ill = self.pet.ill();
+        let still = matches!(self.body.action, Action::Idle | Action::Walk) && !self.body.airborne && !crate::basket::pet_inside(self) && self.body.goal.is_none();
+        if ill.is_empty() || self.pet.asleep() || self.pet.gone() || !still {
+            self.next_fit = self.next_fit.max(now + 3.0);
+            return;
+        }
+        if now < self.next_fit {
+            return;
+        }
+        let (kind, lo, hi) = match ill {
+            "cold" => ("sneeze", 25.0, 75.0),
+            "tummy" => ("burp", 20.0, 50.0),
+            _ => ("scratch", 12.0, 35.0),
+        };
+        self.next_fit = now + lo + self.pet.rng.f() * (hi - lo);
+        match kind {
+            "sneeze" => {
+                self.chirp("aah", None, 1.1);
+                self.fit = Some((kind, now + 1.0));
+                self.body.set(Action::Idle, 2.5, now);
+            }
+            "scratch" => {
+                self.chirp("itch", None, 1.4);
+                self.fit = Some((kind, now + 1.4));
+                self.body.set(Action::Idle, 1.6, now);
+            }
+            _ => self.spawn("burp", 1),
+        }
+    }
+
+    fn sneeze(&mut self) {
+        self.chirp("sneeze", None, 1.6);
+        let (dir, s) = (self.body.dir as f64, self.geo.s);
+        self.body.vx = -dir * 6.5 * s; // the recoil slides it back
+        self.body.vy = -3.0 * s;
+        self.body.airborne = true;
+        let rng = &mut self.pet.rng;
+        scene::fling(&mut self.bits, 12, (16.0 + dir * 9.0, 19.0), (dir * 38.0, -9.0), 13.0, &[0xd8f0ff, 0xa9d8ff, 0xffffff], &mut || rng.f());
+        crate::log("sneeze");
     }
 
     fn sim(&mut self, el: &ActiveEventLoop, now: f64) {
@@ -693,8 +883,18 @@ impl App {
         }
         self.flush_events(el);
         let quiet = self.bubble.as_ref().map_or(true, |b| now >= b.2) && self.alerts.is_empty();
-        if quiet && now - self.last_nag > 30.0 && self.pet.nag() {
-            self.last_nag = now;
+        if !self.pet.needy() {
+            self.nag_gap = NAG_FIRST;
+        }
+        if quiet && now - self.last_nag > self.nag_gap {
+            match self.pet.nag() {
+                Nag::Quiet => {}
+                Nag::Hum => self.last_nag = now,
+                Nag::Need => {
+                    self.last_nag = now;
+                    self.nag_gap = (self.nag_gap * 2.0).min(NAG_MAX);
+                }
+            }
             self.flush_events(el);
         }
         if now - self.last_save > 30.0 {
@@ -775,6 +975,16 @@ impl App {
             if let Some(w) = self.pet_win.as_mut() {
                 w.hide();
             }
+            self.pic = 0;
+            return;
+        }
+        let (x, y) = self.drawn_at(now);
+        let key = self.pet_key(now);
+        if key == self.pic {
+            // nothing about it changed: at most it moved
+            if let Some(w) = self.pet_win.as_mut() {
+                w.place(&self.canvas, x, y);
+            }
             return;
         }
         let egg = (self.pet.stage() == "egg" && !self.pet.gone()).then(|| (self.pet.f("age") / EGG_TIME).min(1.0));
@@ -786,6 +996,7 @@ impl App {
             scene::add_food(&mut g, food, (now - t0) / 2.2, self.body.dir > 0);
         }
         scene::add_particles(&mut g, &self.parts);
+        scene::add_bits(&mut g, &self.bits);
         let geo = self.geo;
         if self.canvas.w != geo.w || self.canvas.h != geo.h {
             self.canvas = Canvas::new(geo.w, geo.h);
@@ -797,6 +1008,7 @@ impl App {
                 if let Some(w) = self.pet_win.as_mut() {
                     w.hide();
                 }
+                self.pic = 0;
                 return;
             }
             // the basket draws the pet; just its particles, bubbles and signs here
@@ -822,11 +1034,79 @@ impl App {
             let more = self.timers.active_count().saturating_sub(1);
             self.sign_rect = Some(scene::sign(&mut self.canvas, &f, icon, &text, more, if paused { 1 } else if urgent { 2 } else { 0 }, self.body.frame));
         }
-        let (x, y) = ((self.body.x + self.body.jitter).round() as i32, self.body.y.round() as i32);
+        self.pic = key;
         if let Some(w) = self.pet_win.as_mut() {
             w.present(&self.canvas, x, y);
         }
         crate::shot::canvas_every("pet", &self.canvas, 2.0);
+        crate::shot::canvas_seq("petseq", &self.canvas);
+    }
+
+    /// Where to draw the pet: between its last two physics steps (28 a second), so it glides
+    /// instead of moving in little jumps. In the hand it's exactly where the mouse is, and a
+    /// stroll is slow enough to do without.
+    fn drawn_at(&self, now: f64) -> (i32, i32) {
+        let (mut x, mut y) = (self.body.x, self.body.y);
+        let (dx, dy) = (x - self.prev.0, y - self.prev.1);
+        let far = 90.0 * self.geo.s; // put somewhere else (a game, a basket), not moving there
+        if self.body.action != Action::Held && !self.body.strolling() && dx.abs() < far && dy.abs() < far {
+            let back = 1.0 - ((now - self.stepped) / STEP).clamp(0.0, 1.0);
+            (x, y) = (x - dx * back, y - dy * back);
+        }
+        let scratch = if matches!(self.fit, Some(("scratch", _))) { (if (now * 18.0) as i64 % 2 == 0 { 1.2 } else { -1.2 }) * self.geo.s } else { 0.0 };
+        ((x + self.body.jitter + scratch).round() as i32, y.round() as i32)
+    }
+
+    /// Everything the pet's picture is drawn from, as a number: same number, same picture.
+    pub fn pet_key(&self, now: f64) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.body.pic_key(&mut h);
+        self.face(now).hash(&mut h);
+        let l = look_of(&self.pet);
+        (l.species, l.palette, l.stage as u8, l.wear, l.pick, l.mud, l.ill).hash(&mut h);
+        if self.pet.stage() == "egg" {
+            self.pet.f("age").min(EGG_TIME).to_bits().hash(&mut h);
+        }
+        (self.geo.w, self.geo.h, self.geo.p, self.geo.bub_h).hash(&mut h);
+        (crate::basket::pet_inside(self), crate::basket::calm(self)).hash(&mut h);
+        if let (Some((id, t0)), Action::Eat) = (self.food, self.body.action) {
+            (id, ((now - t0) * 12.0) as i32).hash(&mut h);
+        }
+        for p in &self.parts {
+            (p.kind, p.x, p.y).hash(&mut h);
+        }
+        for b in &self.bits {
+            (b.x.round() as i32, b.y.round() as i32, b.c).hash(&mut h);
+        }
+        if let Some((t, _)) = self.board.as_ref().filter(|b| now < b.1) {
+            (1, t).hash(&mut h);
+        } else if let Some((t, icon, _)) = self.bubble.as_ref().filter(|b| now < b.2) {
+            (2, t, icon).hash(&mut h);
+        } else if let Some((icon, text, _)) = self.timers.display(blip_core::now()) {
+            (3, icon, text, self.timers.active_count()).hash(&mut h);
+        }
+        h.finish() | 1 // never 0, which means "draw it"
+    }
+
+    // ------------------------------------------------ asked by the food and the basket
+    /// The mouse has hold of it (or is about to).
+    pub fn holding_pet(&self) -> bool {
+        self.pressed
+    }
+    pub fn ringing(&self) -> bool {
+        !self.alerts.is_empty()
+    }
+    /// It's away playing a game.
+    pub fn playing(&self) -> bool {
+        self.game.is_some()
+    }
+    /// Forget the coin or basket it was walking to.
+    pub fn drop_errands(&mut self) {
+        self.walking_to = None;
+        if let Some(b) = self.basket.as_mut() {
+            b.walking = false;
+        }
     }
 
     /// The face to draw (`mood()` in app.py).
@@ -844,13 +1124,16 @@ impl App {
         if self.pet.asleep() {
             return "sleep";
         }
-        if self.pet.b("sick") {
-            return "sick";
-        }
         if self.body.action == Action::Eat {
             return "eat";
         }
-        if self.body.action == Action::Play || now < self.body.happy_until {
+        match self.fit {
+            // "ah... ah..." with its mouth open, then eyes shut tight
+            Some(("sneeze", end)) => return if end - now > 0.3 { "alert" } else { "held" },
+            Some(_) => return "held",
+            None => {}
+        }
+        if self.pet.ill() != "tummy" && (self.body.action == Action::Play || now < self.body.happy_until) {
             return "happy";
         }
         self.pet.mood()
@@ -1010,7 +1293,9 @@ impl App {
         if now >= self.busy_check.0 {
             self.busy_check = (now + 5.0, platform::fullscreen_busy());
         }
-        let away = platform::idle_secs() > 300.0;
+        let idle = platform::idle_secs();
+        let away = idle > 300.0;
+        self.pet.away = idle > 900.0;
         self.pet.earn_ok = self.coins_on() && self.game.is_none() && !crate::basket::pet_inside(self) && !away && !self.busy_check.1 && !self.cfg.bool("dnd") && !crate::office::in_call(self);
     }
 
@@ -1313,6 +1598,28 @@ impl App {
     fn build_menu(&self, kind: &str) -> Menu {
         let now = self.now();
         let s = self.geo.s;
+        if kind == "feed" {
+            let tiles = |treat: bool| -> Item {
+                Item::Foods(
+                    food::FOODS
+                        .iter()
+                        .filter(|f| f.treat == treat)
+                        .map(|f| FoodTile {
+                            id: f.id,
+                            label: f.name.into(),
+                            cmd: format!("food:{}", f.id),
+                            mark: match self.pet.known_taste(f.id) {
+                                Some(food::Taste::Love) => "heart",
+                                Some(food::Taste::Yuck) => "x",
+                                _ => "",
+                            },
+                        })
+                        .collect(),
+                )
+            };
+            let title = |t: &str| Item::Section { title: t.into(), badge: None, link: None };
+            return Menu::new(None, vec![], vec![title("Meals"), tiles(false), title("Treats"), tiles(true)], s);
+        }
         if kind == "timer" {
             let n = self.timers.active_count();
             let mut items: Vec<Item> = [1, 5, 10, 15, 25, 30, 45, 60]
@@ -1352,12 +1659,13 @@ impl App {
             let n = pet.poops().len();
             let b = |icon: &'static str, label: String, cmd: &str, enabled: bool| CareButton { icon, label, cmd: cmd.into(), enabled };
             care = vec![
-                b("meal", "Feed".into(), "care:meal", hatched),
-                b("snack", "Snack".into(), "care:snack", hatched),
+                b("meal", "Feed".into(), "menu:feed", hatched),
                 b("clean", if n > 0 { format!("Clean ({n})") } else { "Clean".into() }, "care:clean", alive),
-                b("pill", "Meds".into(), "care:meds", hatched),
                 b("moon", if pet.asleep() { "Wake".into() } else { "Sleep".into() }, "care:sleep", hatched),
             ];
+            if pet.b("sick") {
+                care.insert(2, b("pill", "Meds".into(), "care:meds", hatched));
+            }
             // playing is throwing and petting it for real; the Play button's place is the shop
             if self.coins_on() {
                 care.push(b("shop", "Shop".into(), "window:shop", true));
@@ -1552,6 +1860,10 @@ impl App {
             }
             return;
         }
+        if crate::food::owns(self, id) {
+            crate::food::event(self, el, id, &event);
+            return;
+        }
         if crate::basket::owns(self, id) {
             crate::basket::event(self, el, &event);
             return;
@@ -1660,13 +1972,16 @@ impl App {
         match parts.as_slice() {
             ["care", what] => {
                 let c = match *what {
-                    "meal" => self.pet.feed("meal", busy),
-                    "snack" => self.pet.feed("snack", busy),
+                    "meal" | "snack" => {
+                        crate::food::serve_any(self, el, *what == "snack");
+                        None
+                    }
                     "play" => self.pet.play(busy),
                     "meds" => self.pet.medicine(busy),
                     "sleep" => self.pet.toggle_sleep(busy),
                     _ => {
                         self.pet.clean();
+                        crate::food::tidy(self);
                         None
                     }
                 };
@@ -1675,6 +1990,10 @@ impl App {
                 }
                 self.flush_events(el);
                 self.save();
+            }
+            ["food", id] => {
+                let at = platform::cursor(); // it pops out where it was picked
+                crate::food::serve(self, el, id, Some(at));
             }
             ["timer", secs, label] => {
                 let secs: f64 = secs.parse().unwrap_or(300.0);
@@ -1695,9 +2014,9 @@ impl App {
                 let key = rest.join(":");
                 self.stop_alert(&key);
             }
-            ["menu", "timer"] => {
+            ["menu", kind @ ("timer" | "feed")] => {
                 let (mx, my) = platform::cursor();
-                self.open_menu_kind(el, mx, my, "timer");
+                self.open_menu_kind(el, mx, my, kind);
             }
             ["window", rest @ ..] => self.want_window.push(rest.join(":")),
             ["dnd"] => {
@@ -1733,6 +2052,7 @@ impl App {
             }
             ["new-egg"] => {
                 self.cards.remove("goodbye");
+                crate::food::tidy(self);
                 self.pet.new_egg(wall);
                 self.body.set(Action::Idle, 2.0, now);
                 self.flush_events(el);
@@ -1882,8 +2202,12 @@ impl App {
         }
         let (x, y) = (self.body.x + self.geo.w as f64 / 2.0, self.body.y + self.geo.h as f64 * 0.6);
         match what {
-            "menu" | "timer-menu" => {
-                self.open_menu_kind(el, x, y, if what == "menu" { "main" } else { "timer" });
+            "menu" | "timer-menu" | "feed-menu" => {
+                self.open_menu_kind(el, x, y, match what {
+                    "menu" => "main",
+                    "feed-menu" => "feed",
+                    _ => "timer",
+                });
                 if let Some(m) = self.menu.as_mut() {
                     m.sticky = true;
                 }
@@ -1904,6 +2228,38 @@ impl App {
                 self.flush_events(el);
             }
             "coins:due" => self.pet.coins_due_now(),
+            "shake" => {
+                // as if shaken hard once, each way
+                self.shaken(1.0);
+                self.shaken(-1.0);
+                self.flush_events(el);
+                crate::log(&format!("shaken: clean {:.0} ill '{}'", self.pet.stat("hygiene"), self.pet.ill()));
+            }
+            "pat" => {
+                self.pet.pat(blip_core::now());
+                self.flush_events(el);
+                crate::log(&format!("pat: ill '{}'", self.pet.ill()));
+            }
+            w if w.starts_with("serve:") => crate::food::serve(self, el, &w["serve:".len()..], None),
+            w if w.starts_with("food:throw:") => {
+                // food:throw:ID:VX:VY
+                let v: Vec<&str> = w["food:throw:".len()..].split(':').collect();
+                if let [id, vx, vy] = v[..] {
+                    crate::food::test_throw(self, el, id, vx.parse().unwrap_or(0.0), vy.parse().unwrap_or(0.0));
+                }
+            }
+            w if w.starts_with("ill:") => {
+                let kind = ["cold", "tummy", "itchy"].into_iter().find(|k| *k == &w["ill:".len()..]).unwrap_or("cold");
+                self.pet.fall_ill(kind);
+                self.next_fit = self.now() + 1.0;
+                self.flush_events(el);
+            }
+            w if w.starts_with("stat:") => {
+                // stat:NAME:VALUE
+                if let Some((k, v)) = w["stat:".len()..].split_once(':') {
+                    self.pet.set_stat(k, v.parse().unwrap_or(50.0));
+                }
+            }
             "net:log" => {
                 let peers: Vec<String> = crate::office::peers(self).iter().map(|p| format!("{}({}, owns {:?})", p.name, p.id, p.owned)).collect();
                 crate::log(&format!("net: {} | server {:?} | peers {peers:?}", crate::office::status(self).0, crate::office::server_status(self)));

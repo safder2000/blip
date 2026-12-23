@@ -61,8 +61,19 @@ pub struct Person {
     pub unread: u32,
 }
 
+/// A food to pick in the Feed menu, shown as its picture.
+#[derive(Clone, Debug)]
+pub struct FoodTile {
+    pub id: &'static str,
+    pub label: String,
+    pub cmd: String,
+    /// what we know about it: "heart" (loves it), "x" (can't stand it) or "" (fine, or not tried)
+    pub mark: &'static str,
+}
+
 #[derive(Clone, Debug)]
 pub enum Item {
+    Foods(Vec<FoodTile>),
     Row { icon: &'static str, label: String, hint: String, check: Option<bool>, cmd: String, enabled: bool },
     Section { title: String, badge: Option<(String, bool)>, link: Option<(String, String)> },
     Tools(Vec<Tool>),
@@ -157,6 +168,7 @@ impl Menu {
                 Item::Person(_) => sc(s, 34.0),
                 Item::Tools(_) => sc(s, 40.0),
                 Item::Media(_) => sc(s, 36.0),
+                Item::Foods(_) => sc(s, 52.0),
                 _ => sc(s, 30.0),
             };
             rows.push((yy, yy + h));
@@ -173,11 +185,14 @@ impl Menu {
 
     fn tool_rects(&self, i: usize) -> Vec<(i32, i32, i32, i32)> {
         let (y0, y1) = self.rows[i];
-        let Item::Tools(tools) = &self.items[i] else { return vec![] };
+        let n = match &self.items[i] {
+            Item::Tools(t) => t.len() as i32,
+            Item::Foods(f) => f.len() as i32,
+            _ => return vec![],
+        };
         let (s, p) = (self.s, self.p);
         let pad = sc(s, 10.0);
         let gap = sc(s, 4.0);
-        let n = tools.len() as i32;
         let w = (self.w - 2 * p - 2 * pad - (n - 1) * gap) as f64 / n as f64;
         (0..n)
             .map(|k| {
@@ -241,7 +256,7 @@ impl Menu {
             return match &self.items[i] {
                 Item::Sep | Item::Gap => None,
                 Item::Section { link, .. } => (link.is_some() && inside(self.link_rect(i))).then_some(Hit::Link(i)),
-                Item::Tools(_) => self.tool_rects(i).iter().position(|r| inside(*r)).map(|k| Hit::Tool(i, k)),
+                Item::Tools(_) | Item::Foods(_) => self.tool_rects(i).iter().position(|r| inside(*r)).map(|k| Hit::Tool(i, k)),
                 Item::Media(_) => self.media_rects(i).iter().position(|r| inside(*r)).map(|k| Hit::Tool(i, k)),
                 Item::Person(_) => {
                     let [call, msg] = self.person_buttons(i);
@@ -272,6 +287,7 @@ impl Menu {
             },
             Hit::Tool(i, k) => match &self.items[i] {
                 Item::Tools(t) | Item::Media(t) => Some(t[k].cmd.clone()),
+                Item::Foods(f) => Some(f[k].cmd.clone()),
                 _ => None,
             },
             Hit::Call(i) => match &self.items[i] {
@@ -437,6 +453,29 @@ impl Menu {
                         if !tool.badge.is_empty() {
                             let bw = fonts.measure(&tool.badge, fs(TINY), false);
                             fonts.draw(cv, r.2 - sc(s, 4.0) - bw, r.1 + sc(s, 7.0), &tool.badge, fs(TINY), false, t.accent);
+                        }
+                    }
+                }
+                Item::Foods(foods) => {
+                    for (k, r) in self.tool_rects(i).into_iter().enumerate() {
+                        let f = &foods[k];
+                        let hov = self.hover == Some(Hit::Tool(i, k));
+                        cv.pixel_box(r.0, r.1, r.2, r.3, p, if hov { t.accent } else { t.line });
+                        cv.pixel_box(r.0 + 1, r.1 + 1, r.2 - 1, r.3 - 1, p, if hov { t.accent_soft } else { t.tile });
+                        // the food itself, standing on the label and lifted a little when hovered
+                        let cell = 2.max(sc(s, 3.0));
+                        let (fw, fh) = sprites::food_size(f.id);
+                        let floor = r.1 + sc(s, 30.0) - if hov { p } else { 0 };
+                        let x0 = (r.0 + r.2 - fw * cell) / 2;
+                        for (x, y, c, _) in sprites::food(f.id) {
+                            let (px, py) = (x0 + x * cell, floor - (fh - y) * cell);
+                            cv.rect(px, py, px + cell, py + cell, c);
+                        }
+                        let lw = fonts.measure(&f.label, fs(TINY), false);
+                        fonts.draw(cv, (r.0 + r.2 - lw) / 2, r.3 - sc(s, 8.0), &f.label, fs(TINY), false, if hov { t.accent } else { t.ink });
+                        if !f.mark.is_empty() {
+                            let mp = 1.max(sc(s, 1.0));
+                            cv.icon(r.2 - 5 * mp - sc(s, 4.0), r.1 + sc(s, 3.0), f.mark, mp, if f.mark == "heart" { sprites::col::HEART } else { t.muted });
                         }
                     }
                 }

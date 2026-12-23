@@ -530,21 +530,84 @@ pub fn build_ball(colors: (Color, Color, Color), angle: f64, face: bool, squash:
 
 // ---------------------------------------------------------------- props (from blip/sprites.py)
 pub const NOTE: [Cell; 6] = [(1, 0), (2, 0), (1, 1), (1, 2), (0, 3), (1, 3)];
-pub const BOWL: Color = 0xc0703a;
-pub const BERRY: Color = 0xc2185b;
-pub const LEAF: Color = 0x4caf50;
-pub const COOKIE: Color = 0xe0a458;
-pub const CHIP: Color = 0x5a3a1a;
 pub const PILL: Color = 0xff6b6b;
 
-/// Food cells (x, y, colour, is_bowl) for meal / snack / pill.
-pub fn food(kind: &str) -> Vec<(i32, i32, Color, bool)> {
-    match kind {
-        "meal" => vec![(2, 0, LEAF, false), (1, 0, BERRY, false), (3, 0, BERRY, false), (0, 1, BERRY, false), (1, 1, BERRY, false), (2, 1, BERRY, false), (3, 1, BERRY, false), (4, 1, BERRY, false), (0, 2, BOWL, true), (1, 2, BOWL, true), (2, 2, BOWL, true), (3, 2, BOWL, true), (4, 2, BOWL, true), (1, 3, BOWL, true), (2, 3, BOWL, true), (3, 3, BOWL, true)],
-        "snack" => vec![(1, 0, COOKIE, false), (2, 0, COOKIE, false), (0, 1, COOKIE, false), (1, 1, CHIP, false), (2, 1, COOKIE, false), (3, 1, COOKIE, false), (0, 2, COOKIE, false), (1, 2, COOKIE, false), (2, 2, CHIP, false), (3, 2, COOKIE, false), (1, 3, COOKIE, false), (2, 3, COOKIE, false)],
-        "pill" => vec![(0, 2, PILL, false), (1, 2, PILL, false), (2, 2, col::WHITE, false), (3, 2, col::WHITE, false), (0, 3, PILL, false), (1, 3, PILL, false), (2, 3, col::WHITE, false), (3, 3, col::WHITE, false)],
-        _ => vec![],
+/// Food as rows of cells (docs/care.md); `food_color` gives each letter's colour.
+pub fn food_art(id: &str) -> &'static [&'static str] {
+    match id {
+        "meal" => &["..obooo.", ".obwbbbo", "obbbbwbo", "oWWWWWWo", "oWDDDDWo", ".oDDDDo.", "..oooo.."],
+        "soup" => &["..z..z..", ".z..z...", "oooooooo", "oxgxlxxo", "oCCCCCCo", ".oVVVVo.", "..oooo.."],
+        "fish" => &["..oooo.oo", ".ossssoso", "osossssso", ".ottttoso", "..oooo.oo"],
+        "carrot" => &[".......l.l", "..oooool.l", "oogGgggoll", ".oogggGoll", "...oooo.l."],
+        "pizza" => &[".oooooo.", "okkkkkko", "oeereeeo", ".oeeero.", "..oreo..", "...oo..."],
+        "snack" => &["..ooo..", ".occho.", "occccco", "ohcchco", ".occco.", "..ooo.."],
+        "donut" => &["..oooo..", ".opyppo.", "opvooppo", "oppooypo", ".okkkko.", "..oooo.."],
+        "melon" => &["ooooooooo", "ommhmmhmo", "onmmhmmno", ".onmmmno.", "..onnno..", "...ooo..."],
+        "lolly" => &[".oooo.", "orwrro", "orrrro", "ouuuuo", "oqqqqo", ".oooo.", "..kk..", "..kk.."],
+        "cheese" => &[".....ooo", "..oooeeo", "ooeefeeo", "oeeeeefo", "oefeeeeo", "oooooooo"],
+        _ => &[],
     }
+}
+
+pub fn food_color(ch: char) -> Option<Color> {
+    Some(match ch {
+        'o' => col::OUT,
+        'w' => col::WHITE,
+        'b' => 0xc2185b,
+        'l' => 0x4caf50,
+        'W' => 0xc0703a,
+        'D' => 0x9c5628,
+        'z' => 0xd3d9e8,
+        'x' => 0xf2b05e,
+        'g' => 0xff9f43,
+        'G' => 0xe07b1a,
+        'C' => 0x5b8def,
+        'V' => 0x4673cc,
+        's' => 0x6fb3d9,
+        't' => 0xbfe3f2,
+        'k' => 0xb5773c,
+        'e' => 0xffcf4a,
+        'f' => 0xe0a020,
+        'r' => 0xe5484d,
+        'c' => 0xe0a458,
+        'h' => 0x5a3a1a,
+        'p' => 0xff8fc0,
+        'y' => 0xfff176,
+        'v' => 0x7ee0ff,
+        'm' => 0xff5d6c,
+        'n' => 0x3fa34d,
+        'u' => 0xfff1d0,
+        'q' => 0xffb347,
+        _ => return None,
+    })
+}
+
+/// (width, height) of a food in cells.
+pub fn food_size(id: &str) -> (i32, i32) {
+    let a = food_art(id);
+    (a.iter().map(|r| r.len()).max().unwrap_or(0) as i32, a.len() as i32)
+}
+
+/// Food cells (x, y, colour, stays): the bowl stays when what's in it has been eaten.
+pub fn food(id: &str) -> Vec<(i32, i32, Color, bool)> {
+    if id == "pill" {
+        let (a, w) = (PILL, col::WHITE);
+        return vec![(0, 0, a, false), (1, 0, a, false), (2, 0, w, false), (3, 0, w, false), (0, 1, a, false), (1, 1, a, false), (2, 1, w, false), (3, 1, w, false)];
+    }
+    let bowl = match id {
+        "meal" => 3,
+        "soup" => 4,
+        _ => 99,
+    };
+    let mut out = vec![];
+    for (y, row) in food_art(id).iter().enumerate() {
+        for (x, ch) in row.chars().enumerate() {
+            if let Some(c) = food_color(ch) {
+                out.push((x as i32, y as i32, c, y >= bowl || (id == "soup" && y == 3 && ch == 'o')));
+            }
+        }
+    }
+    out
 }
 
 /// The poop: rows of '.', 'o' (outline) and 'b' (brown).
@@ -899,5 +962,62 @@ pub fn coin_color(ch: char) -> Option<Color> {
         'd' => Some(0xe0a020),
         'w' => Some(0xfff6c8),
         _ => None,
+    }
+}
+
+// ---------------------------------------------------------------- how it's doing (docs/care.md)
+/// Mud spots, as (x, y) from the middle of the body in body radii. The first ones show first.
+const SPOTS: [(f64, f64); 8] = [(-0.55, 0.5), (0.55, 0.62), (0.62, -0.38), (-0.3, -0.72), (0.12, 0.8), (-0.82, -0.05), (0.3, -0.75), (0.85, 0.15)];
+
+/// `n` (0 to 8) spots of mud on its fur. They stay off its face and sit still as it moves.
+pub fn add_mud(g: &mut Sprite, look: &PetLook, n: u8) {
+    if n == 0 {
+        return;
+    }
+    let (rx, ry) = match look.stage {
+        Stage::Baby => (5.0, 4.5),
+        Stage::Child => (7.0, 6.0),
+        Stage::Adult => (9.0, 7.5),
+    };
+    let (base, shade, _) = palette(look.palette);
+    let cy = (GH - 1) as f64 - ry;
+    for (i, (dx, dy)) in SPOTS.iter().take(n as usize).enumerate() {
+        let (x, y) = (int(GW as f64 / 2.0 + dx * rx), int(cy + dy * ry));
+        let blot: &[Cell] = if i % 2 == 0 { &[(0, 0), (1, 0), (0, 1), (1, 1), (-1, 1)] } else { &[(0, 0), (1, 0), (1, 1)] };
+        for (bx, by) in blot {
+            if let Some(c) = g.get_mut(&(x + bx, y + by)) {
+                if *c == base || *c == shade {
+                    *c = if by + bx > 1 { 0x5a3d26 } else { 0x74512f };
+                }
+            }
+        }
+    }
+}
+
+/// What an ailment looks like: a red nose with a cold, flies around an itchy one. (A tummy ache
+/// turns it green, see `palette`.)
+pub fn add_ailment(g: &mut Sprite, look: &PetLook, ill: &str) {
+    match ill {
+        "cold" => {
+            let fg = face_geo(look);
+            let y = fg.ey + fg.eh + if look.stage == Stage::Baby { 0 } else { 1 };
+            for x in [15 + fg.f, 16 + fg.f] {
+                if g.contains_key(&(x, y)) {
+                    g.insert((x, y), 0xff4a4a);
+                }
+            }
+        }
+        "itchy" => {
+            let fg = face_geo(look);
+            for k in 0..3 {
+                let a = look.frame as f64 * 0.8 + k as f64 * 2.1;
+                let x = (16.0 + (fg.rx + 3.0) * a.cos()).round() as i32;
+                let y = (fg.top as f64 - 1.0 + 3.0 * (a * 1.7).sin()).round() as i32;
+                g.insert((x, y), col::OUT);
+                let wing = if (look.frame + k) % 2 == 0 { (x - 1, y - 1) } else { (x + 1, y - 1) };
+                g.insert(wing, 0xb9c8dc);
+            }
+        }
+        _ => {}
     }
 }

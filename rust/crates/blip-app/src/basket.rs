@@ -65,6 +65,9 @@ pub struct Basket {
     script: Option<f64>,
     /// let go without dragging: a pat for the pet inside
     clicked: bool,
+    /// the picture on screen, and what it was drawn from
+    canvas: Canvas,
+    pic: Option<u64>,
 }
 
 fn rot(a: f64, (x, y): (f64, f64)) -> (f64, f64) {
@@ -175,6 +178,8 @@ pub fn tick(app: &mut App, el: &ActiveEventLoop) {
             walking: false,
             script: None,
             clicked: false,
+            canvas: Canvas::new(1, 1),
+            pic: None,
         });
         crate::log(&format!("basket out at {x:.0},{y:.0} (pet in: {pet_in})"));
     }
@@ -374,7 +379,8 @@ fn step(app: &mut App, now: f64, dt: f64) {
     }
 }
 
-fn same_screen(x: f64, y: f64, work: &blip_pet::body::Rect) -> bool {
+/// Is (x, y) on the same screen as `work` (so there's a wall there, not another screen)?
+pub fn same_screen(x: f64, y: f64, work: &blip_pet::body::Rect) -> bool {
     let (w, _) = platform::work_area_at(x, y);
     (w.left - work.left).abs() < 1.0 && (w.right - work.right).abs() < 1.0
 }
@@ -587,8 +593,35 @@ fn basket_cells(g: &mut Sprite, pet_in: bool) {
     }
 }
 
+/// Being swung, flying, rocking, or the pet's on its way in: it needs the full frame rate.
+pub fn lively(app: &App) -> bool {
+    app.basket.as_ref().map_or(false, |b| b.st != St::Rest || b.walking)
+}
+
+/// What the picture depends on: how it's turned, and the pet if it's in there.
+fn pic_key(app: &App, now: f64) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    if let Some(b) = app.basket.as_ref() {
+        (b.ang.to_bits(), b.pet_in, app.geo.p).hash(&mut h);
+        if b.pet_in {
+            app.pet_key(now).hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 fn draw(app: &mut App, now: f64) {
     let p = app.geo.p;
+    let at = |b: &Basket| ((b.x - (R * p) as f64 - p as f64 / 2.0) as i32, (b.y - (R * p) as f64 - p as f64 / 2.0) as i32);
+    let key = pic_key(app, now);
+    if let Some(b) = app.basket.as_mut() {
+        if b.pic == Some(key) {
+            let (x, y) = at(b);
+            b.win.place(&b.canvas, x, y); // same picture: at most it moved
+            return;
+        }
+    }
     let mut comp: Sprite = Sprite::new();
     let pet_in = pet_inside(app);
     if pet_in {
@@ -628,8 +661,9 @@ fn draw(app: &mut App, now: f64) {
     let side = (2 * R + 1) * p;
     let mut cv = Canvas::new(side, side);
     cv.sprite(&out, R * p, R * p, p);
-    let (x, y) = ((b.x - (R * p) as f64 - p as f64 / 2.0) as i32, (b.y - (R * p) as f64 - p as f64 / 2.0) as i32);
+    let (x, y) = at(b);
     b.win.present(&cv, x, y);
+    b.pic = Some(key);
     crate::shot::canvas_every("basket", &cv, 0.1);
     if std::env::var_os("BLIP_BASKET_SEQ").is_some() && b.st != St::Rest {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -638,6 +672,7 @@ fn draw(app: &mut App, now: f64) {
             crate::shot::canvas(&format!("basketseq-{n:04}"), &cv);
         }
     }
+    b.canvas = cv;
     let _ = sprites::GW;
 }
 

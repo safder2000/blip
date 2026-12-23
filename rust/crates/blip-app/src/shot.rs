@@ -90,3 +90,15 @@ pub fn canvas_every(name: &str, cv: &blip_ui::Canvas, secs: f64) {
     }
     canvas(name, cv);
 }
+
+/// Every picture, numbered (BLIP_SHOT and BLIP_SEQ set): to look at an animation frame by frame.
+pub fn canvas_seq(name: &str, cv: &blip_ui::Canvas) {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if std::env::var_os("BLIP_SEQ").is_none() {
+        return;
+    }
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if n < 900 {
+        canvas(&format!("{name}-{n:04}"), cv);
+    }
+}

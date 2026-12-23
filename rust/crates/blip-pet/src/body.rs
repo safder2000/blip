@@ -130,6 +130,10 @@ pub struct Body {
     /// walking over to this x (window left) to pick something up; `arrived` once there
     pub goal: Option<f64>,
     pub arrived: bool,
+    /// shaken about a lot in the hand: it'll be seeing stars when it lands
+    pub dizzy: bool,
+    /// how much faster than a stroll it heads for `goal` (1 = strolling)
+    pub hurry: f64,
     /// Settings -> Keep to an area: it wanders only between these x's (window left), and walks
     /// back there after being thrown somewhere else
     pub area: Option<(f64, f64)>,
@@ -186,6 +190,8 @@ impl Body {
             jitter: 0.0,
             goal: None,
             arrived: false,
+            hurry: 1.0,
+            dizzy: false,
             area: None,
             landing: Landing::Proud,
             last_landing: Landing::Proud,
@@ -273,10 +279,11 @@ impl Body {
                 match self.action {
                     Action::Walk if self.goal.is_some() => {
                         let gx = self.goal.unwrap_or(self.x);
-                        let step = if self.slow { 0.7 } else { 1.5 } * s;
+                        let step = if self.slow { 0.7 } else { 1.5 } * s * self.hurry;
                         if (gx - self.x).abs() <= step {
                             self.x = gx;
                             self.goal = None;
+                            self.hurry = 1.0;
                             self.arrived = true;
                             self.set(Action::Idle, 1.0, now);
                         } else {
@@ -347,6 +354,32 @@ impl Body {
         }
     }
 
+    /// Everything `sprite_as` draws from, squeezed into a number: the same number means the same
+    /// picture, so it doesn't have to be drawn again. (Not where it is: moving is cheap.)
+    pub fn pic_key(&self, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        (self.frame, self.action as u8, self.dir, self.unfold_face, self.blink, self.land > 0).hash(h);
+        (self.ball, self.chute, self.chute_style, self.fire, self.ring_target.is_some()).hash(h);
+        if self.ball {
+            // rolling: its turn, and the wind behind it
+            (self.spin.to_bits(), self.vx.to_bits(), self.vy.to_bits()).hash(h);
+        }
+    }
+
+    /// On the move, or about to be: it needs the full frame rate.
+    pub fn lively(&self) -> bool {
+        self.airborne
+            || self.ball
+            || self.vx != 0.0
+            || self.press.is_some()
+            || matches!(self.action, Action::Walk | Action::Held | Action::Fall | Action::Unfold | Action::Play | Action::Ring | Action::Gone)
+    }
+
+    /// Just ambling along: a pixel or two per physics step, so there's nothing to see in between.
+    pub fn strolling(&self) -> bool {
+        self.action == Action::Walk && !self.airborne && !self.ball && self.vx == 0.0 && self.press.is_none() && self.hurry <= 1.0
+    }
+
     pub fn jump(&mut self) {
         self.vy = -8.5 * 1.0f64.max(self.scale_hint);
         self.airborne = true;
@@ -403,6 +436,13 @@ impl Body {
         self.vy = 0.0;
         self.airborne = false;
         self.chute = 0;
+        if std::mem::take(&mut self.dizzy) {
+            self.landing = Landing::Dizzy;
+            self.last_landing = Landing::Dizzy;
+            self.unfold_face = 0;
+            self.set(Action::Unfold, 1.75, now);
+            return;
+        }
         self.set(Action::Idle, 1.5, now);
         if soft {
             self.happy_until = now + 2.0;
@@ -454,7 +494,7 @@ impl Body {
     fn start_landing(&mut self, geo: &Geo, now: f64) {
         use Landing::*;
         let dizzy_odds = if self.bounces >= 5 { 0.35 } else { 0.0 };
-        let pick = if self.last_landing != Dizzy && self.random() < dizzy_odds {
+        let pick = if std::mem::take(&mut self.dizzy) || (self.last_landing != Dizzy && self.random() < dizzy_odds) {
             Dizzy
         } else {
             let pool: [(Landing, f64); 8] = [(Proud, 3.0), (Shake, 2.0), (Hop, 2.0), (Flop, 1.5), (Look, 2.0), (Quiet, 2.0), (Wiggle, 2.0), (Dizzy, 0.7)];
@@ -582,7 +622,7 @@ impl Body {
             self.x = sx - p.off_x;
             self.y = sy - p.off_y;
             self.trail.push((now, sx, sy));
-            if self.trail.len() > 8 {
+            if self.trail.len() > 14 {
                 self.trail.remove(0);
             }
         }
@@ -719,6 +759,8 @@ impl Body {
             species: &look.species,
         });
         let plook = sprites::PetLook { stage: look.stage, palette: &look.palette, mood, frame: self.frame, facing, squash, blink, species: &look.species };
+        sprites::add_mud(&mut g, &plook, look.mud);
+        sprites::add_ailment(&mut g, &plook, look.ill);
         sprites::add_wear(&mut g, &plook, &look.wear);
         if self.action == Action::Dig {
             sprites::add_pickaxe(&mut g, &plook, look.pick.max(1), self.frame % 2 == 0);
@@ -732,7 +774,7 @@ impl Body {
 }
 
 /// What the pet looks like (from the saved state).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Look {
     pub species: String,
     pub palette: String,
@@ -740,6 +782,9 @@ pub struct Look {
     /// what it wears (item ids) and its pickaxe tier
     pub wear: Vec<String>,
     pub pick: u8,
+    /// spots of mud on it (0 to 8) and what it's down with ("" when well)
+    pub mud: u8,
+    pub ill: &'static str,
 }
 
 /// What streams behind a thrown pet: a faint wind streak, or (rarely, very fast throws) fire.

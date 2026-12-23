@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use blip_core::clock::{self, describe_days, fmt_clock, parse_clock, parse_duration, parse_when};
+use blip_core::food::Taste;
 use blip_core::notes;
 use blip_core::pet::COLORS;
 use blip_core::timers::{self, Timers};
@@ -30,7 +31,7 @@ const REPEAT: [(&str, &str); 4] = [("once", "Once"), ("weekdays", "Weekdays"), (
 const WHEN: [(&str, &str); 5] =
     [("none", "No reminder"), ("30m", "In 30 min"), ("1h", "In 1 hour"), ("tomorrow", "Tomorrow 9:00"), ("pick", "Pick a time")];
 const MENU_ITEMS: [(&str, &str, &str); 8] = [
-    ("care", "Care buttons", "Feed, snack, play, clean, medicine and sleep."),
+    ("care", "Care buttons", "Feed, clean and sleep, medicine when it's poorly, and the shop."),
     ("notes", "Notes", "Your notes and reminders."),
     ("focus", "Timer, alarm & stopwatch", "One row of small buttons."),
     ("office", "People nearby", "Call and message colleagues' pets."),
@@ -224,6 +225,11 @@ impl Windows {
         for o in self.open.iter_mut() {
             o.win.repaint();
         }
+    }
+
+    /// Is one of them open? (They need the full frame rate.)
+    pub fn any(&self) -> bool {
+        !self.open.is_empty()
     }
 
     /// Open the windows asked for and draw the ones that need it.
@@ -670,7 +676,18 @@ fn page_pet(ui: &mut Ui, t: &Theme, app: &mut App, el: &ActiveEventLoop, s: &mut
                     });
                 }
                 ui.add_space(6.0);
-                let acts = [("Feed", "care:meal"), ("Snack", "care:snack"), ("Play", "care:play"), ("Clean", "care:clean"), ("Medicine", "care:meds"), ("Sleep / wake", "care:sleep")];
+                let known = |want: Taste| blip_core::food::FOODS.iter().find(|f| app.pet.known_taste(f.id) == Some(want)).map(|f| f.name.to_lowercase());
+                let tastes = match (known(Taste::Love), known(Taste::Yuck)) {
+                    (Some(l), Some(y)) => format!("Loves {l}  \u{b7}  can't stand {y}"),
+                    (Some(l), None) => format!("Loves {l}"),
+                    (None, Some(y)) => format!("Can't stand {y}"),
+                    _ => String::new(),
+                };
+                if !tastes.is_empty() {
+                    gui::muted(ui, t, &tastes);
+                    ui.add_space(4.0);
+                }
+                let acts = [("Meal", "care:meal"), ("Treat", "care:snack"), ("Play", "care:play"), ("Clean", "care:clean"), ("Medicine", "care:meds"), ("Sleep / wake", "care:sleep")];
                 for row in acts.chunks(3) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;

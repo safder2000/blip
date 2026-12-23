@@ -72,6 +72,26 @@ impl Overlay {
             self.shown = self.surface.show(&self.window);
         }
         self.surface.present(&cv.px, cv.w, cv.h, x, y);
+        self.pass_clicks(cv, x, y);
+    }
+
+    /// Like `present` for a picture that's on screen already: only its place may have changed.
+    /// Much cheaper, for the many frames where a pet just sits or walks.
+    pub fn place(&mut self, cv: &Canvas, x: i32, y: i32) {
+        if !self.shown || !self.surface.place(cv.w, cv.h, x, y) {
+            self.present(cv, x, y);
+            return;
+        }
+        self.x = x;
+        self.y = y;
+        self.pass_clicks(cv, x, y);
+    }
+
+    /// Mac: let clicks through when the mouse is over a see-through part (Windows does it itself).
+    fn pass_clicks(&mut self, cv: &Canvas, x: i32, y: i32) {
+        if cfg!(windows) {
+            return;
+        }
         let over = if self.click_through {
             let (mx, my) = platform::cursor();
             let (lx, ly) = (mx as i32 - x, my as i32 - y);

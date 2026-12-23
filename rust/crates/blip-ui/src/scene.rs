@@ -43,6 +43,8 @@ pub fn spawn(parts: &mut Vec<Particle>, kind: &'static str, n: u32, top_row: i32
             "bang" => Particle { kind, x: [5, 8, 23, 26][ri(r, 0, 3) as usize], y: top_row - 1, life: 3 },
             "star" => Particle { kind, x: ri(r, 9, 21), y: top_row - 1, life: 3 },
             "coin" => Particle { kind, x: ri(r, 11, 19), y: top_row - 1, life: 4 },
+            "suds" => Particle { kind, x: ri(r, 6, 25), y: ri(r, top_row + 2, GH - 5), life: 5 },
+            "burp" => Particle { kind, x: 17, y: GH - 12, life: 7 },
             "dust" => Particle { kind, x: [3, 5, 24, 26][ri(r, 0, 3) as usize], y: GH - 2, life: 2 },
             _ => Particle { kind: "note", x: ri(r, 4, 26), y: top_row - 2, life: 5 },
         };
@@ -58,6 +60,9 @@ pub fn age(parts: &mut Vec<Particle>, frame: u32) {
         if p.kind == "z" && frame % 2 == 1 {
             p.x += 1;
         }
+        if p.kind == "burp" {
+            p.x += if frame % 2 == 1 { 1 } else { -1 } + (p.life % 3 == 0) as i32; // wobbles up
+        }
     }
     parts.retain(|p| p.life > 0);
 }
@@ -71,6 +76,8 @@ pub fn add_particles(g: &mut Sprite, parts: &[Particle]) {
             "bang" => (&sprites::BANG, col::ALERT),
             "star" => (&sprites::SPARK, 0xffd23f),
             "coin" => (&[(1, 0), (0, 1), (1, 1), (2, 1), (1, 2)], 0xffc83d),
+            "suds" => (&[(1, 0), (0, 1), (2, 1), (1, 2)], 0xbfe6ff),
+            "burp" => (&[(1, 0), (2, 0), (0, 1), (3, 1), (0, 2), (3, 2), (1, 3), (2, 3), (1, 1)], 0x9cba70),
             "dust" => (&[(0, 0), (1, 0), (0, 1), (1, 1), (2, 1)], 0xcfc8dc),
             _ => (&sprites::NOTE, col::Z),
         };
@@ -82,14 +89,70 @@ pub fn add_particles(g: &mut Sprite, parts: &[Particle]) {
     }
 }
 
-/// Food in front of the pet while it eats; `progress` 0..1 eats it away (bowl stays).
+/// How far beside the pet's middle its food stands while it eats, in cells (so a food lying there
+/// doesn't jump when the pet starts on it).
+pub const FOOD_AT: i32 = 14;
+
+/// Food in front of the pet while it eats, bitten away from its side; `progress` 0..1 (bowls stay).
 pub fn add_food(g: &mut Sprite, kind: &str, progress: f64, facing_right: bool) {
     let cells = sprites::food(kind);
-    let edible: Vec<_> = cells.iter().filter(|c| !c.3).collect();
-    let eaten = (edible.len() as f64 * progress.clamp(0.0, 1.0)) as usize;
-    let fx = if facing_right { 26 } else { 1 };
-    for c in edible.iter().skip(eaten).copied().chain(cells.iter().filter(|c| c.3)) {
-        g.insert((fx + c.0, GH - 4 + c.1), c.2);
+    let (w, h) = (cells.iter().map(|c| c.0).max().unwrap_or(0) + 1, cells.iter().map(|c| c.1).max().unwrap_or(0) + 1);
+    let x0 = GW / 2 + if facing_right { FOOD_AT } else { -FOOD_AT } - w / 2;
+    let k = progress.clamp(0.0, 1.0) * 1.15;
+    for (x, y, c, stays) in cells {
+        // each cell goes when the bite line reaches it; the line is ragged like a real bite
+        let along = if facing_right { x } else { w - 1 - x } as f64 + ((y * 5 + x * 3) % 3) as f64 * 0.7;
+        if stays || along / (w as f64 + 1.4) >= k {
+            g.insert((x0 + x, GH - h + y), c);
+        }
+    }
+}
+
+// ------------------------------------------------ bits: mud, water, crumbs, a sneeze
+/// A free-flying pixel, in cells and cells per second.
+#[derive(Clone, Debug)]
+pub struct Bit {
+    pub x: f64,
+    pub y: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub life: f64,
+    pub c: Color,
+}
+
+/// Fling `n` bits of `colors` from (x, y), spreading around the direction (vx, vy).
+pub fn fling(bits: &mut Vec<Bit>, n: u32, at: (f64, f64), v: (f64, f64), spread: f64, colors: &[Color], r: &mut dyn FnMut() -> f64) {
+    for i in 0..n {
+        if bits.len() > 60 {
+            return;
+        }
+        let j = |r: &mut dyn FnMut() -> f64| (r() - 0.5) * 2.0;
+        bits.push(Bit {
+            x: at.0 + j(r) * 2.0,
+            y: at.1 + j(r) * 2.0,
+            vx: v.0 + j(r) * spread,
+            vy: v.1 + j(r) * spread * 0.7,
+            life: 0.35 + r() * 0.4,
+            c: colors[i as usize % colors.len()],
+        });
+    }
+}
+
+/// `dt` seconds of flight; `drag` = how far the pet itself moved meanwhile, in cells (bits are
+/// drawn in its window but shouldn't be stuck to it).
+pub fn fly(bits: &mut Vec<Bit>, dt: f64, drag: (f64, f64)) {
+    for b in bits.iter_mut() {
+        b.vy += 60.0 * dt;
+        b.x += b.vx * dt - drag.0;
+        b.y = (b.y + b.vy * dt - drag.1).min((GH - 1) as f64);
+        b.life -= dt;
+    }
+    bits.retain(|b| b.life > 0.0);
+}
+
+pub fn add_bits(g: &mut Sprite, bits: &[Bit]) {
+    for b in bits {
+        g.insert((b.x.round() as i32, b.y.round() as i32), b.c);
     }
 }
 

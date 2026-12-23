@@ -32,6 +32,9 @@ pub fn cry(species: &str, mood: &str, rng: &mut Rng) -> String {
         "music" => vec![format!("\u{266a} {a}~"), format!("{b} \u{266a}"), format!("\u{266a}\u{266a} {a}")],
         "oops" => vec![format!("{a}...!"), format!("{big}?!")],
         "wow" => vec![format!("{big}!!"), format!("{big}~!!"), format!("{b} {b}!!")],
+        "aah" => vec!["ah... ah...".into(), format!("{a}... ah..."), "aaah...".into()],
+        "sneeze" => vec!["CHOO!".into(), format!("{a}-CHOO!"), "aTCHOO!".into()],
+        "itch" => vec!["skritch skritch".into(), format!("{b} skritch"), format!("{a}! {a}!")],
         "dizzy" => vec![format!("{a}~ @_@"), "@_@".into(), format!("{b}... @")],
         _ => vec![format!("{big}!"), format!("{big} {a}!"), format!("{b}~!"), format!("{big}~")],
     };

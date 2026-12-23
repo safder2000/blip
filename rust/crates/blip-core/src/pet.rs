@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value};
 
 use crate::store::{read_json, write_json};
 use crate::coins::{self, Kind};
+use crate::food::{self, Taste};
 use crate::Rng;
 
 pub const HOUR: f64 = 3600.0;
@@ -43,6 +44,23 @@ pub enum Ev {
     Dig { coins: u64, find: Option<&'static str> },
 }
 
+/// What `nag` did: nothing, asked for something it needs, or just hummed to itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Nag {
+    Quiet,
+    Need,
+    Hum,
+}
+
+// how long each ailment lasts if nothing is done about it, seconds
+const COLD: f64 = 90.0 * 60.0;
+const TUMMY: f64 = 40.0 * 60.0;
+const ITCHY: f64 = 120.0 * 60.0;
+/// clean enough for the itching to stop
+const WASHED: f64 = 75.0;
+/// below this it starts to look dirty
+const MUDDY: f64 = 65.0;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum BodyCmd {
     Eat { food: &'static str, secs: f64 },
@@ -66,6 +84,9 @@ pub struct Pet {
     pub earn_ok: bool,
     /// why coins aren't coming right now ("" when they are), for the shop's header
     pub paused_why: &'static str,
+    /// set by the app: nobody has touched the PC for a while. Needs drop slowly, never to zero,
+    /// and nothing bad happens, so a PC left on over a weekend doesn't cost anyone their pet.
+    pub away: bool,
 }
 
 pub fn fresh_state(gen: i64, name: &str, now: f64) -> Map<String, Value> {
@@ -94,7 +115,7 @@ impl Pet {
         let mut rng = Rng::new();
         let find_in = coins::FIND_EVERY.0 + rng.f() * (coins::FIND_EVERY.1 - coins::FIND_EVERY.0);
         let dig_in = coins::DIG_EVERY.0 + rng.f() * (coins::DIG_EVERY.1 - coins::DIG_EVERY.0);
-        Pet { path, st, rng, events: vec![], last_pat: 0.0, last_toss: 0.0, find_in, dig_in, earn_ok: false, paused_why: "" }
+        Pet { path, st, rng, events: vec![], last_pat: 0.0, last_toss: 0.0, find_in, dig_in, earn_ok: false, paused_why: "", away: false }
     }
 
     pub fn save(&self) {
@@ -159,8 +180,8 @@ impl Pet {
         if self.gone() {
             return "ghost".into();
         }
-        if self.b("sick") {
-            return "sick".into();
+        if self.ill() == "tummy" {
+            return "sick".into(); // green around the gills; other ailments show in other ways
         }
         let c = self.s("color");
         if c != "auto" && COLORS.contains(&c) {
@@ -192,8 +213,11 @@ impl Pet {
         if self.asleep() {
             return "sleeping";
         }
-        if self.b("sick") {
-            return "feeling sick";
+        match self.ill() {
+            "cold" => return "has a cold",
+            "tummy" => return "tummy ache",
+            "itchy" => return "itchy",
+            _ => {}
         }
         let low = [("hungry", self.stat("full")), ("bored", self.stat("happy")), ("tired", self.stat("energy")), ("messy", self.stat("hygiene"))]
             .into_iter()
@@ -217,8 +241,10 @@ impl Pet {
         if self.asleep() {
             return "sleep";
         }
-        if self.b("sick") {
-            return "sick";
+        match self.ill() {
+            "tummy" => return "sick",
+            "" => {}
+            _ => return "sad",
         }
         if self.stat("full").min(self.stat("happy")).min(self.stat("hygiene")) < 20.0 || self.stat("energy") < 10.0 {
             return "sad";
@@ -244,44 +270,13 @@ impl Pet {
             return None;
         }
         let h = dt / HOUR;
-        let poops = self.poops().len() as f64;
-        if self.asleep() {
-            self.add_stat("full", -4.0 * h);
-            self.add_stat("happy", -1.0 * h);
-            // a sleep pill makes this nap recover 3x faster
-            self.add_stat("energy", if self.b("dream") { 90.0 } else { 30.0 } * h);
-            self.add_stat("hygiene", -1.0 * h);
+        if self.away {
+            self.drift(h);
         } else {
-            self.add_stat("full", -10.0 * h);
-            self.add_stat("happy", -8.0 * h);
-            self.add_stat("energy", -7.0 * h);
-            self.add_stat("hygiene", -(2.0 + 6.0 * poops) * h);
-        }
-        let sick = self.b("sick");
-        if sick {
-            self.add_stat("health", -6.0 * h);
-            self.add_stat("happy", -4.0 * h);
-        }
-        if self.stat("full") <= 0.0 {
-            self.add_stat("health", -15.0 * h);
-        }
-        if self.stat("hygiene") < 15.0 {
-            self.add_stat("health", -6.0 * h);
-        }
-        if self.stat("happy") <= 0.0 {
-            self.add_stat("health", -4.0 * h);
-        }
-        if !sick && self.stat("full") > 40.0 && self.stat("happy") > 30.0 && self.stat("hygiene") > 40.0 {
-            self.add_stat("health", 6.0 * h);
+            self.needs(h);
         }
         self.set("snacks", json!((self.f("snacks") - h).max(0.0)));
-        if !sick
-            && (self.stat("hygiene") < 25.0 || self.stat("full") < 15.0 || self.f("snacks") > 3.0)
-            && self.rng.f() < 0.6 * h
-        {
-            self.set("sick", json!(true));
-            self.chirp("sad", Some("pill"), 5.0);
-        }
+        self.ailment(dt, h);
         self.due_poop();
         let mut cmd = None;
         if !self.asleep() && self.stat("energy") < 8.0 && idle {
@@ -313,6 +308,55 @@ impl Pet {
         cmd
     }
 
+    /// Needs over `h` hours with someone at the PC.
+    fn needs(&mut self, h: f64) {
+        let poops = self.poops().len() as f64;
+        if self.asleep() {
+            self.add_stat("full", -4.0 * h);
+            self.add_stat("happy", -1.0 * h);
+            // a sleep pill makes this nap recover 3x faster
+            self.add_stat("energy", if self.b("dream") { 90.0 } else { 30.0 } * h);
+            self.add_stat("hygiene", -1.0 * h);
+        } else {
+            self.add_stat("full", -10.0 * h);
+            self.add_stat("happy", -8.0 * h);
+            self.add_stat("energy", -7.0 * h);
+            self.add_stat("hygiene", -(2.0 + 6.0 * poops) * h);
+        }
+        let sick = self.b("sick");
+        if sick {
+            self.add_stat("happy", -2.0 * h);
+        }
+        if self.stat("full") <= 0.0 {
+            self.add_stat("health", -15.0 * h);
+        }
+        if self.stat("hygiene") < 15.0 {
+            self.add_stat("health", -6.0 * h);
+        }
+        if self.stat("happy") <= 0.0 {
+            self.add_stat("health", -4.0 * h);
+        }
+        if !sick && self.stat("full") > 40.0 && self.stat("happy") > 30.0 && self.stat("hygiene") > 40.0 {
+            self.add_stat("health", 6.0 * h);
+        }
+    }
+
+    /// Needs over `h` hours with nobody there (or Blip closed): about a third as fast, and never
+    /// below a floor.
+    fn drift(&mut self, h: f64) {
+        const FLOOR: f64 = 15.0;
+        let rates: &[(&str, f64)] = if self.asleep() {
+            self.add_stat("energy", 30.0 * h);
+            &[("full", 1.5), ("happy", 0.5), ("hygiene", 0.5)]
+        } else {
+            &[("full", 3.3), ("happy", 2.7), ("energy", 2.3), ("hygiene", 1.0)]
+        };
+        for (k, rate) in rates {
+            let v = self.stat(k);
+            self.set_stat(k, v.min(FLOOR).max(v - rate * h));
+        }
+    }
+
     /// Time that passed while Blip was closed: gentler, never fatal.
     pub fn catch_up(&mut self, gap: f64) -> Option<BodyCmd> {
         if self.gone() {
@@ -325,17 +369,10 @@ impl Pet {
             }
             return None;
         }
-        let h = gap.min(24.0 * HOUR) / HOUR;
-        let floor = 15.0;
-        let rates: &[(&str, f64)] = if self.asleep() {
-            self.add_stat("energy", 30.0 * h);
-            &[("full", 1.5), ("happy", 0.5), ("hygiene", 0.5)]
-        } else {
-            &[("full", 3.3), ("happy", 2.7), ("energy", 2.3), ("hygiene", 1.0)]
-        };
-        for (k, rate) in rates {
-            let v = self.stat(k);
-            self.set_stat(k, v.min(floor).max(v - rate * h));
+        self.drift(gap.min(24.0 * HOUR) / HOUR);
+        self.set("snacks", json!((self.f("snacks") - gap / HOUR).max(0.0)));
+        if self.b("sick") {
+            self.heal(gap); // it sleeps it off quietly
         }
         self.due_poop();
         if self.asleep() && self.stat("energy") >= 100.0 {
@@ -469,46 +506,225 @@ impl Pet {
         busy
     }
 
-    pub fn feed(&mut self, kind: &'static str, busy: bool) -> Option<BodyCmd> {
-        if self.unable("feed", busy) {
-            return None;
+    /// Ask for food for it (the Feed menu). False = not now, with the little reaction why.
+    pub fn may_feed(&mut self) -> bool {
+        // asleep is fine: the food waits for it
+        if self.gone() || self.stage() == "egg" {
+            return !self.unable("feed", false);
         }
-        if kind == "meal" {
-            if self.stat("full") >= 92.0 {
-                self.chirp("no", Some("meal"), 3.0);
-                return None;
-            }
-            self.add_stat("full", 35.0);
-            self.add_stat("happy", 3.0);
-            if self.st.get("next_poop").map_or(true, Value::is_null) {
-                let t = self.f("age") + self.rng.range(25.0, 70.0) * 60.0;
-                self.set("next_poop", json!(t));
-            }
-        } else {
-            self.add_stat("full", 10.0);
-            self.add_stat("happy", 15.0);
-            self.set("snacks", json!(self.f("snacks") + 1.0));
-            if self.f("snacks") > 3.0 {
-                self.add_stat("health", -6.0);
-            }
-            if self.st.get("next_poop").map_or(true, Value::is_null) && self.rng.f() < 0.3 {
-                let t = self.f("age") + self.rng.range(20.0, 60.0) * 60.0;
-                self.set("next_poop", json!(t));
-            }
-        }
-        Some(BodyCmd::Eat { food: kind, secs: 2.5 })
+        true
     }
 
-    /// The pet finished eating what `feed`/`medicine` gave it.
-    pub fn finished_eating(&mut self, food: &str) {
-        if food == "pill" {
-            self.chirp("happy", Some("heart"), 3.0);
-        } else if food == "snack" && self.f("snacks") > 3.0 {
-            self.chirp("sad", Some("pill"), 3.0);
-        } else {
-            self.chirp("love", None, 3.0);
-            self.events.extend([Ev::Happy(2.0), Ev::Spawn("heart", 1)]);
+    /// Decide what this pet loves and can't stand, once.
+    fn tastes(&mut self) {
+        if food::food(self.s("fav")).is_some() && food::food(self.s("yuck")).is_some() {
+            return;
         }
+        let natural = food::natural(self.species());
+        let fav = if self.rng.f() < 0.5 { natural } else { self.rng.pick(&food::FOODS).id };
+        let yuck = loop {
+            let id = self.rng.pick(&food::FOODS).id;
+            if id != fav && id != natural {
+                break id;
+            }
+        };
+        self.set("fav", json!(fav));
+        self.set("yuck", json!(yuck));
+    }
+
+    pub fn taste(&mut self, id: &str) -> Taste {
+        self.tastes();
+        if self.s("fav") == id {
+            Taste::Love
+        } else if self.s("yuck") == id {
+            Taste::Yuck
+        } else {
+            Taste::Fine
+        }
+    }
+
+    /// What we've found out about its tastes so far (only foods it has had).
+    pub fn known_taste(&self, id: &str) -> Option<Taste> {
+        let had = self.st.get("tasted").and_then(Value::as_array).map_or(false, |a| a.iter().any(|v| v == id));
+        if !had {
+            None
+        } else if self.s("fav") == id {
+            Some(Taste::Love)
+        } else if self.s("yuck") == id {
+            Some(Taste::Yuck)
+        } else {
+            Some(Taste::Fine)
+        }
+    }
+
+    fn tasted(&mut self, id: &str) {
+        let mut a = self.st.get("tasted").and_then(Value::as_array).cloned().unwrap_or_default();
+        if !a.iter().any(|v| v == id) {
+            a.push(json!(id));
+            self.set("tasted", Value::Array(a));
+        }
+    }
+
+    /// Would it go for this food? `lying` = it's just lying there (a full pet leaves a meal for
+    /// later); otherwise it's in the air or in your hand, which is far more interesting.
+    pub fn wants(&self, id: &str, lying: bool) -> bool {
+        let Some(f) = food::food(id) else { return false };
+        if !self.hatched() || self.asleep() || self.ill() == "tummy" {
+            return false;
+        }
+        f.treat || self.stat("full") < if lying { 75.0 } else { 92.0 }
+    }
+
+    /// It has reached a food it can't stand and isn't hungry enough to care: it won't eat it.
+    pub fn refuses(&mut self, id: &str) -> bool {
+        if self.taste(id) != Taste::Yuck || self.stat("full") < 35.0 {
+            return false;
+        }
+        self.tasted(id);
+        self.chirp("no", None, 2.5);
+        true
+    }
+
+    /// It eats a food. `caught` = snatched out of the air.
+    pub fn eat(&mut self, id: &'static str, caught: bool) -> Option<BodyCmd> {
+        let f = food::food(id)?;
+        if !self.hatched() || self.asleep() {
+            return None;
+        }
+        let taste = self.taste(id);
+        self.tasted(id);
+        let again = self.s("last_food") == id && taste != Taste::Love;
+        self.set("last_food", json!(id));
+        let (full, mut happy) = if f.treat { (10.0, 15.0) } else { (35.0, 3.0) };
+        match taste {
+            Taste::Love => happy += 15.0,
+            Taste::Yuck => happy = -4.0,
+            Taste::Fine if again => happy *= 0.5, // the same again? fine, but less of a treat
+            Taste::Fine => {}
+        }
+        if caught {
+            happy += 6.0;
+            self.events.push(Ev::Spawn("spark", 3));
+        }
+        self.add_stat("full", full);
+        self.add_stat("happy", happy);
+        if f.treat {
+            self.set("snacks", json!(self.f("snacks") + 1.0));
+        }
+        if self.st.get("next_poop").map_or(true, Value::is_null) && (!f.treat || self.rng.f() < 0.3) {
+            let t = self.f("age") + self.rng.range(25.0, 70.0) * 60.0;
+            self.set("next_poop", json!(t));
+        }
+        if id == "soup" && self.ill() == "cold" {
+            self.heal(COLD * 0.5); // warm soup: half a cold gone
+        }
+        Some(BodyCmd::Eat { food: id, secs: 2.5 })
+    }
+
+    /// The pet finished eating what `eat`/`medicine` gave it.
+    pub fn finished_eating(&mut self, id: &str) {
+        if id == "pill" {
+            self.chirp("happy", Some("heart"), 3.0);
+            return;
+        }
+        if self.f("snacks") > food::TREATS_OK && !self.b("sick") && food::food(id).map_or(false, |f| f.treat) {
+            self.fall_ill("tummy"); // one treat too many
+            return;
+        }
+        match self.taste(id) {
+            Taste::Love => {
+                self.chirp("love", Some("heart"), 3.5);
+                self.events.extend([Ev::Happy(4.0), Ev::Spawn("heart", 3)]);
+            }
+            Taste::Yuck => self.chirp("angry", None, 3.0),
+            Taste::Fine => {
+                self.chirp("happy", None, 3.0);
+                self.events.extend([Ev::Happy(2.0), Ev::Spawn("heart", 1)]);
+            }
+        }
+    }
+
+    // ------------------------------------------------ ailments
+    /// "" when well, else "cold" (sneezes), "tummy" (too many treats) or "itchy" (dirty).
+    pub fn ill(&self) -> &str {
+        if !self.b("sick") {
+            return "";
+        }
+        match self.s("ill") {
+            k @ ("tummy" | "itchy") => k,
+            _ => "cold", // also a pet that fell sick before there were kinds
+        }
+    }
+
+    pub fn fall_ill(&mut self, kind: &'static str) {
+        self.set("sick", json!(true));
+        self.set("ill", json!(kind));
+        self.set("ill_left", json!(match kind {
+            "tummy" => TUMMY,
+            "itchy" => ITCHY,
+            _ => COLD,
+        }));
+        self.chirp("sad", None, 4.0);
+    }
+
+    fn get_well(&mut self) {
+        self.set("sick", json!(false));
+        self.set("ill", json!(""));
+        if self.f("snacks") > 2.0 {
+            self.set("snacks", json!(2.0));
+        }
+        self.events.extend([Ev::Spawn("spark", 5), Ev::Happy(3.0)]);
+        if !self.asleep() {
+            self.chirp("happy", Some("heart"), 3.0);
+        }
+    }
+
+    /// `secs` of getting better (time, a nap, soup, a tummy rub).
+    fn heal(&mut self, secs: f64) {
+        let left = self.st.get("ill_left").and_then(Value::as_f64).unwrap_or(COLD) - secs;
+        self.set("ill_left", json!(left));
+        if left <= 0.0 {
+            self.get_well();
+        }
+    }
+
+    /// Ailments over time: they pass by themselves, a cold much sooner with a nap; and a dirty or
+    /// starving pet can catch something.
+    fn ailment(&mut self, dt: f64, h: f64) {
+        if self.b("sick") {
+            let nap = self.asleep() && self.ill() == "cold";
+            self.heal(dt * if nap { 6.0 } else { 1.0 });
+        } else if !self.away {
+            if self.stat("hygiene") < 25.0 && self.rng.f() < 1.2 * h {
+                self.fall_ill("itchy");
+            } else if (self.stat("full") < 15.0 || self.stat("energy") < 10.0) && self.rng.f() < 0.6 * h {
+                self.fall_ill("cold");
+            }
+        }
+    }
+
+    /// Shaken in your hand: dirt flies off. Returns what flew ("mud", "drop") or None if it's
+    /// clean already.
+    pub fn shaken(&mut self) -> Option<&'static str> {
+        let was = self.stat("hygiene");
+        if !self.hatched() || was >= 99.0 {
+            return None;
+        }
+        self.add_stat("hygiene", 6.0);
+        if self.ill() == "itchy" && self.stat("hygiene") >= WASHED {
+            self.get_well();
+        } else if was < 94.0 && self.stat("hygiene") >= 94.0 {
+            self.events.push(Ev::Spawn("spark", 4));
+        }
+        Some(if was < MUDDY { "mud" } else { "drop" })
+    }
+
+    /// Mud spots to draw on it, 0 (clean) to 8.
+    pub fn mud(&self) -> u8 {
+        if !self.hatched() {
+            return 0;
+        }
+        ((MUDDY - self.stat("hygiene")) / 8.0).ceil().clamp(0.0, 8.0) as u8
     }
 
     pub fn play(&mut self, busy: bool) -> Option<BodyCmd> {
@@ -516,7 +732,7 @@ impl Pet {
             return None;
         }
         if self.b("sick") {
-            self.chirp("no", Some("pill"), 3.0);
+            self.chirp("no", None, 3.0);
             return None;
         }
         if self.stat("energy") < 15.0 {
@@ -544,7 +760,10 @@ impl Pet {
         self.set_poops(&[]);
         let was = self.stat("hygiene");
         self.set_stat("hygiene", 100.0);
-        self.events.extend([Ev::PoopsGone, Ev::Spawn("spark", 6)]);
+        self.events.extend([Ev::PoopsGone, Ev::Spawn("spark", 6), Ev::Spawn("suds", 5)]);
+        if self.ill() == "itchy" {
+            self.get_well();
+        }
         self.chirp(if n > 0 || was < 70.0 { "happy" } else { "ask" }, None, 3.0);
     }
 
@@ -569,6 +788,8 @@ impl Pet {
             return None;
         }
         self.set("sick", json!(false));
+        self.set("ill", json!(""));
+        self.set("snacks", json!(0.0));
         self.add_stat("health", 25.0);
         Some(BodyCmd::Eat { food: "pill", secs: 2.0 })
     }
@@ -605,8 +826,16 @@ impl Pet {
             self.chirp("sleepy", None, 3.0);
             return;
         }
+        let fresh = now - self.last_pat > 2.0;
+        if self.ill() == "tummy" {
+            // a tummy rub: something comes up, and it feels a little better
+            self.last_pat = now;
+            self.events.push(Ev::Spawn("burp", 1));
+            self.heal(TUMMY / 6.0);
+            return;
+        }
         self.events.extend([Ev::Happy(1.5), Ev::Spawn("heart", 1)]);
-        if now - self.last_pat > 2.0 {
+        if fresh {
             self.add_stat("happy", 4.0);
         }
         self.last_pat = now;
@@ -640,42 +869,50 @@ impl Pet {
         }
     }
 
-    /// Something it wants, said now and then (`nag` in app.py, minus Basecamp).
-    pub fn nag(&mut self) -> bool {
-        if self.gone() || self.asleep() || self.stage() == "egg" {
-            return false;
+    /// Something it wants, said now and then (`nag` in app.py, minus Basecamp). When it's ill you
+    /// can see (and hear) that already, so it doesn't ask for anything then.
+    pub fn nag(&mut self) -> Nag {
+        if self.gone() || self.asleep() || self.stage() == "egg" || self.b("sick") {
+            return Nag::Quiet;
         }
-        if self.b("sick") {
-            self.chirp("sad", Some("pill"), 3.0);
-        } else if self.poops().len() >= 3 {
+        if self.poops().len() >= 3 {
             self.chirp("no", Some("clean"), 3.0);
-        } else {
-            let needs = [(self.stat("full"), "ask", "meal"), (self.stat("happy"), "ask", "play"), (self.stat("energy"), "sleepy", "moon"), (self.stat("hygiene"), "sad", "clean")];
-            let (val, mood, icon) = needs.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
-            if val < 25.0 {
-                self.chirp(mood, Some(icon), 3.0);
-            } else if self.rng.f() < 0.06 {
-                self.chirp("music", None, 3.0);
-            } else {
-                return false;
-            }
+            return Nag::Need;
         }
-        true
+        let needs = [(self.stat("full"), "ask", "meal"), (self.stat("happy"), "ask", "play"), (self.stat("energy"), "sleepy", "moon"), (self.stat("hygiene"), "sad", "clean")];
+        let (val, mood, icon) = needs.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        if val < 25.0 {
+            self.chirp(mood, Some(icon), 3.0);
+            Nag::Need
+        } else if self.rng.f() < 0.06 {
+            self.chirp("music", None, 3.0);
+            Nag::Hum
+        } else {
+            Nag::Quiet
+        }
+    }
+
+    /// Is there anything it needs badly right now? (Its asking backs off while the same goes on.)
+    pub fn needy(&self) -> bool {
+        self.hatched() && (self.poops().len() >= 3 || ["full", "happy", "energy", "hygiene"].iter().any(|k| self.stat(k) < 25.0))
     }
 }
 
 // ------------------------------------------------ coins, the shop, finds (docs/coins.md)
 impl Pet {
-    fn bag(&self) -> Map<String, Value> {
-        self.st.get("bag").and_then(Value::as_object).cloned().unwrap_or_default()
+    /// Something in the wallet / wardrobe.
+    fn bag(&self, k: &str) -> Option<&Value> {
+        self.st.get("bag").and_then(|b| b.get(k))
     }
     fn set_bag(&mut self, k: &str, v: Value) {
-        let mut b = self.bag();
-        b.insert(k.into(), v);
-        self.st.insert("bag".into(), Value::Object(b));
+        if let Some(Value::Object(b)) = self.st.get_mut("bag") {
+            b.insert(k.into(), v);
+        } else {
+            self.st.insert("bag".into(), json!({ k: v }));
+        }
     }
     fn bag_u64(&self, k: &str) -> u64 {
-        self.bag().get(k).and_then(Value::as_u64).unwrap_or(0)
+        self.bag(k).and_then(Value::as_u64).unwrap_or(0)
     }
     pub fn coins(&self) -> u64 {
         self.bag_u64("coins")
@@ -691,33 +928,33 @@ impl Pet {
     }
     /// Wearables owned (ids).
     pub fn owned(&self) -> Vec<String> {
-        self.bag().get("owned").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+        self.bag("owned").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
     }
     pub fn owns(&self, id: &str) -> bool {
-        self.owned().iter().any(|o| o == id)
+        self.bag("owned").and_then(Value::as_array).map_or(false, |a| a.iter().any(|o| o == id))
     }
     fn set_owned(&mut self, v: Vec<String>) {
         self.set_bag("owned", json!(v));
     }
     /// What it wears in a slot ("head" / "face").
     pub fn worn(&self, slot: &str) -> Option<String> {
-        self.bag().get(slot).and_then(Value::as_str).map(str::to_string).filter(|s| self.owns(s))
+        self.bag(slot).and_then(Value::as_str).map(str::to_string).filter(|s| self.owns(s))
     }
     /// Everything it wears (head first).
     pub fn wearing(&self) -> Vec<String> {
         ["head", "face"].iter().filter_map(|s| self.worn(s)).collect()
     }
     pub fn pills(&self, id: &str) -> u64 {
-        self.bag().get("pills").and_then(|p| p.get(id)).and_then(Value::as_u64).unwrap_or(0)
+        self.bag("pills").and_then(|p| p.get(id)).and_then(Value::as_u64).unwrap_or(0)
     }
     fn set_pills(&mut self, id: &str, n: u64) {
-        let mut p = self.bag().get("pills").and_then(Value::as_object).cloned().unwrap_or_default();
+        let mut p = self.bag("pills").and_then(Value::as_object).cloned().unwrap_or_default();
         p.insert(id.into(), json!(n));
         self.set_bag("pills", Value::Object(p));
     }
     /// Finds on the shelf: id -> how many.
     pub fn finds(&self) -> Map<String, Value> {
-        self.bag().get("finds").and_then(Value::as_object).cloned().unwrap_or_default()
+        self.bag("finds").and_then(Value::as_object).cloned().unwrap_or_default()
     }
     pub fn add_find(&mut self, id: &str) {
         let mut f = self.finds();
@@ -781,7 +1018,7 @@ impl Pet {
         if !self.owns(id) {
             return;
         }
-        let mut ever: Vec<String> = self.bag().get("ever_worn").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+        let mut ever: Vec<String> = self.bag("ever_worn").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
         self.set_bag(slot, json!(id));
         if !ever.iter().any(|w| w == id) {
             // the first time it wears something new: one happy chirp, nothing more
@@ -859,7 +1096,7 @@ impl Pet {
         } else if self.asleep() {
             "asleep"
         } else if self.b("sick") {
-            "sick"
+            "under the weather"
         } else if self.stat("full") < coins::CARED {
             "hungry"
         } else if self.stat("happy") < coins::CARED {

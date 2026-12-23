@@ -12,6 +12,7 @@ mod basecamp;
 mod cards;
 mod chat;
 mod chat_ui;
+mod food;
 mod gui;
 mod http;
 mod net;
@@ -79,7 +80,9 @@ impl ApplicationHandler for Runner {
         }
         a.tick(el);
         self.wins.tick(a, el);
-        el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(15)));
+        // Settings, chat...: their own animations need the full rate
+        let wait = if self.wins.any() { 0.015 } else { a.wake_in() };
+        el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_secs_f64(wait)));
     }
 
     fn exiting(&mut self, _el: &ActiveEventLoop) {

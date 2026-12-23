@@ -23,6 +23,9 @@ pub struct Surface {
     scale: f64,
     passthrough: bool,
     pub no_activate: bool,
+    /// what's on screen: (x, y, w, h, scale), and when its place was last set
+    last: Option<(i32, i32, i32, i32, f64)>,
+    placed: std::time::Instant,
 }
 
 impl Surface {
@@ -39,7 +42,7 @@ impl Surface {
                 let _: () = msg_send![ns_window, setHasShadow: false];
             }
         }
-        Surface { view, window: window.clone(), scale: window.scale_factor(), passthrough: false, no_activate: false }
+        Surface { view, window: window.clone(), scale: window.scale_factor(), passthrough: false, no_activate: false, last: None, placed: std::time::Instant::now() }
     }
 
     /// Make it visible (Blip is an accessory app, so this never activates it).
@@ -52,9 +55,28 @@ impl Surface {
         window.set_visible(false);
     }
 
+    /// The picture stays the same, w x h: just move the window if it should be elsewhere. False if
+    /// the picture has to be sent again (never shown yet, or now on a screen with another scale).
+    pub fn place(&mut self, w: i32, h: i32, x: i32, y: i32) -> bool {
+        let scale = self.window.scale_factor();
+        let Some(last) = self.last.as_mut() else { return false };
+        if (last.2, last.3, last.4) != (w, h, scale) {
+            return false;
+        }
+        // set again every couple of seconds anyway: macOS moves windows itself when screens change
+        if (last.0, last.1) != (x, y) || self.placed.elapsed().as_secs() >= 2 {
+            (last.0, last.1) = (x, y);
+            self.placed = std::time::Instant::now();
+            self.window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+        }
+        true
+    }
+
     /// Show `pixels` (premultiplied 0xAARRGGBB, w x h physical) with the top-left at (x, y) physical.
     pub fn present(&mut self, pixels: &[u32], w: i32, h: i32, x: i32, y: i32) {
         self.scale = self.window.scale_factor();
+        self.last = Some((x, y, w, h, self.scale));
+        self.placed = std::time::Instant::now();
         let _ = self.window.request_inner_size(winit::dpi::PhysicalSize::new(w as u32, h as u32));
         self.window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
         let bytes: Vec<u8> = pixels.iter().flat_map(|p| p.to_le_bytes()).collect();

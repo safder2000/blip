@@ -7,6 +7,7 @@ pub mod clock;
 pub mod coins;
 pub mod config;
 pub mod cry;
+pub mod food;
 pub mod notes;
 pub mod pet;
 pub mod store;

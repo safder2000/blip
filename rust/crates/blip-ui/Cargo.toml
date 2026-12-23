@@ -8,3 +8,6 @@ license.workspace = true
 [dependencies]
 blip-pet = { path = "../blip-pet" }
 fontdue = "0.9"
+
+[dev-dependencies]
+blip-core = { path = "../blip-core" }

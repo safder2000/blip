@@ -29,6 +29,10 @@ Nothing else is needed: Blip is a single small app with nothing to install along
 Right-click the pet for everything: care, timers, colleagues, settings.
 Drag to move it, fling it to throw it; patting and throwing it is how you play with it.
 
+Feed it from the menu and the food lands on the taskbar: leave it there, or throw it for the pet to
+catch. Every pet loves one food and can't stand another, gets muddy (shake it clean), and now and
+then catches a cold or eats too many treats; see [docs/care.md](docs/care.md).
+
 A looked-after pet slowly finds and digs up coins while you're at your desk. Spend them in the
 Shop (hats, glasses, pickaxes, pills) and swap wearables with buddies. It never asks for
 attention and can be switched off in Settings; see [docs/coins.md](docs/coins.md).

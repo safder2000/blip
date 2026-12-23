@@ -3,6 +3,7 @@
 
 use blip_core::clock::{describe_when, fmt_clock, next_fire, parse_clock, parse_duration, parse_when};
 use blip_core::config::Config;
+use blip_core::food::{self, Taste};
 use blip_core::notes::{self, Notes};
 use blip_core::pet::{BodyCmd, Ev, Pet, BABY_END, CHILD_END, EGG_TIME};
 use blip_core::timers::{self, Timers};
@@ -144,11 +145,13 @@ fn an_egg_hatches_and_grows_up() {
 fn care() {
     let mut p = adult();
     p.set_stat("full", 40.0);
-    assert!(matches!(p.feed("meal", false), Some(BodyCmd::Eat { food: "meal", .. })));
+    assert!(matches!(p.eat("meal", false), Some(BodyCmd::Eat { food: "meal", .. })));
     assert_eq!(p.stat("full"), 75.0);
-    assert!(p.feed("meal", true).is_none(), "busy eating");
+    assert!(!p.wants("meal", true), "a meal lying there can wait");
+    assert!(p.wants("meal", false), "but one in the air is worth a jump");
     p.set_stat("full", 95.0);
-    assert!(p.feed("meal", false).is_none(), "too full");
+    assert!(!p.wants("meal", false), "too full");
+    assert!(p.wants("snack", true), "there's always room for a treat");
     p.set_stat("energy", 50.0);
     assert!(matches!(p.play(false), Some(BodyCmd::Play { .. })));
     p.set_stat("energy", 80.0);
@@ -167,6 +170,102 @@ fn care() {
     p.set("sick", serde_json::json!(true));
     assert!(matches!(p.medicine(false), Some(BodyCmd::Eat { food: "pill", .. })));
     assert!(!p.b("sick"));
+}
+
+#[test]
+fn every_pet_loves_one_food_and_cannot_stand_another() {
+    let j = |v: &str| serde_json::json!(v);
+    for _ in 0..50 {
+        let mut p = adult();
+        p.taste("meal");
+        assert_ne!(p.s("fav"), p.s("yuck"));
+        assert!(food::food(p.s("fav")).is_some() && food::food(p.s("yuck")).is_some());
+    }
+    let mut p = adult();
+    p.set("fav", j("fish"));
+    p.set("yuck", j("soup"));
+    assert_eq!(p.known_taste("fish"), None, "not tried yet");
+    for k in ["full", "happy"] {
+        p.set_stat(k, 50.0);
+    }
+    p.eat("fish", false);
+    assert_eq!(p.stat("happy"), 68.0);
+    assert_eq!(p.known_taste("fish"), Some(Taste::Love));
+    assert!(p.refuses("soup"), "won't touch it");
+    assert_eq!(p.known_taste("soup"), Some(Taste::Yuck));
+    p.set_stat("full", 20.0);
+    assert!(!p.refuses("soup"), "unless it's really hungry");
+    // the same thing twice in a row is less fun, catching it is more
+    p.set_stat("happy", 50.0);
+    p.eat("carrot", false);
+    p.eat("carrot", true);
+    assert_eq!(p.stat("happy"), 50.0 + 3.0 + 1.5 + 6.0);
+}
+
+#[test]
+fn ailments_have_their_own_cures_and_pass_by_themselves() {
+    // one treat too many: a tummy ache, better after a few rubs
+    let mut p = adult();
+    p.set("fav", serde_json::json!("fish"));
+    p.set("yuck", serde_json::json!("soup"));
+    for i in 0..5 {
+        assert_eq!(p.ill(), "", "fine after {i} treats");
+        p.eat("snack", false);
+        p.finished_eating("snack");
+    }
+    assert_eq!(p.ill(), "tummy");
+    assert_eq!(p.palette(), "sick");
+    assert!(!p.wants("snack", false), "no more food for now");
+    for t in 0..6 {
+        p.pat(100.0 + t as f64);
+    }
+    assert_eq!(p.ill(), "");
+    // itchy: shaken clean
+    p.set_stat("hygiene", 20.0);
+    p.fall_ill("itchy");
+    assert!(p.mud() > 4);
+    let mut flew = vec![];
+    while p.ill() == "itchy" {
+        flew.push(p.shaken().unwrap());
+    }
+    assert_eq!((flew[0], *flew.last().unwrap(), p.mud()), ("mud", "drop", 0));
+    // a cold: soup helps, so does a nap
+    p.fall_ill("cold");
+    assert_ne!(p.palette(), "sick", "it keeps its own colour, with a red nose");
+    p.set_stat("full", 20.0);
+    p.eat("soup", false);
+    p.eat("soup", false);
+    assert_eq!(p.ill(), "");
+    p.fall_ill("cold");
+    p.set("asleep", serde_json::json!(true));
+    p.set_stat("energy", 20.0);
+    for _ in 0..16 {
+        p.step(60.0, false);
+    }
+    assert_eq!(p.ill(), "", "slept it off in a quarter of an hour");
+    // nothing done at all: still gone after a while, and never the end of it
+    let mut q = adult();
+    q.fall_ill("cold");
+    let health = q.stat("health");
+    for _ in 0..91 {
+        q.step(60.0, false);
+    }
+    assert_eq!(q.ill(), "");
+    assert_eq!(q.stat("health"), health);
+    // a pet that was sick before there were kinds
+    q.set("sick", serde_json::json!(true));
+    assert_eq!(q.ill(), "cold");
+}
+
+#[test]
+fn a_pc_left_on_over_a_weekend_does_not_cost_you_your_pet() {
+    let mut p = adult();
+    p.away = true;
+    for _ in 0..(64 * 60) {
+        p.step(60.0, false);
+    }
+    assert!(!p.gone());
+    assert!(p.stat("full") >= 15.0 && p.stat("health") > 90.0 && p.ill().is_empty());
 }
 
 #[test]

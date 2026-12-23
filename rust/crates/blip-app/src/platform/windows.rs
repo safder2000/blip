@@ -57,6 +57,23 @@ impl Surface {
         }
     }
 
+    /// The picture stays the same, w x h: just move the window if it should be elsewhere. False if
+    /// the picture has to be sent again (never shown yet, or Windows resized the window).
+    pub fn place(&mut self, w: i32, h: i32, x: i32, y: i32) -> bool {
+        self.ensure_layered();
+        let Some(last) = self.last.as_mut() else { return false };
+        let mut rect: RECT = unsafe { std::mem::zeroed() };
+        if (last.2, last.3) != (w, h) || unsafe { GetWindowRect(self.hwnd, &mut rect) } == 0 || rect.right - rect.left != w || rect.bottom - rect.top != h {
+            return false;
+        }
+        if self.at != Some((x, y)) {
+            (last.0, last.1) = (x, y);
+            self.at = Some((x, y));
+            unsafe { SetWindowPos(self.hwnd, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE) };
+        }
+        true
+    }
+
     /// Show `pixels` (premultiplied 0xAARRGGBB, w x h) with the window's top-left at (x, y).
     pub fn present(&mut self, pixels: &[u32], w: i32, h: i32, x: i32, y: i32) {
         self.ensure_layered();
