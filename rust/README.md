@@ -63,8 +63,8 @@ a Mac, where screen capture isn't allowed); `BLIP_LOG=<file>` writes a small eve
 `BLIP_NO_AUDIO=1` / `BLIP_FAKE_MIC=1` test calls without sound devices; `BLIP_UDP_PORT` /
 `BLIP_TCP_PORT` move the office network ports.
 
-Games (`blip-hoops`, `blip-plasma`): each also runs on its own, without Blip (coins are then only
-shown): `blip-plasma --coins-left 40 --coins-hour 40`. `BLIP_HOOPS=<path>` / `BLIP_PLASMA=<path>` has
+Games (`blip-hoops`, `blip-plasma`, `blip-jungle`): each also runs on its own, without Blip (coins are then only
+shown): `blip-plasma --coins-left 40 --coins-hour 40`. `BLIP_HOOPS=<path>` / `BLIP_PLASMA=<path>` / `BLIP_JUNGLE=<path>` has
 Blip play a local build, `BLIP_HOOPS_ARGS="--auto --shots 5"` plays by itself (`--tricks
 bank,below,plain` goes for those shots), and so does `BLIP_PLASMA_ARGS="--auto --level 9 --miss 1"`
 (all its test switches are at the top of `plasma/main.rs`). `BLIP_FILM=<folder>` keeps every picture a

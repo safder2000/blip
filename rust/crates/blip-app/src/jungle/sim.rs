@@ -423,7 +423,9 @@ impl Sim {
             self.flip += self.w * H;
             // the pedal turns it, gently at first: a little hop shouldn't throw it over
             let ease = ((self.air - 0.05) / 0.35).clamp(0.0, 1.0);
-            let want = if gas { car.up } else { car.down };
+            // (held on in a long jump, the pet tucks in and it comes round faster: short hops stay
+            // easy to steer, and there's time for a whole turn in a big one)
+            let want = if gas { car.up * tuck(self.air) } else { car.down };
             self.w += (want - self.w) * car.turn * ease * H;
         } else {
             if touching && was_air {
@@ -529,6 +531,11 @@ impl Sim {
         e.rpm = rev / RAD;
         through * g
     }
+}
+
+/// In a jump with the gas held: so many times as fast it comes round after this long in the air.
+pub fn tuck(air: f64) -> f64 {
+    1.0 + 2.6 * (air - 0.32).clamp(0.0, 0.8)
 }
 
 /// How strong an engine is at `k` of its top speed: most in the middle, nothing past the red.

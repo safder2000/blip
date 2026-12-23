@@ -22,7 +22,8 @@
 //! further (`kept`), which Blip hands back the next time; and one when it ends:
 //! {"score":N,"shots":M,"x":X,"y":Y} (N: how far, in kilometres; where the pet is).
 //! `--sound N` is Blip's volume (`games::sound`); without it there's no sound.
-//! For tests: `--auto` drives by itself and `--flat` with the pedal down all the time, `--seconds N`
+//! For tests: `--auto` drives by itself and `--flat` with the pedal down all the time, `--tricks`
+//! goes for flips and wheelies, `--seconds N`
 //! stops after that long, `--seed N` is a certain jungle, `--from N` starts at metre N, `--car N` and
 //! `--tyre N` whether found or not, `--mouse "2,300,90,1;3,300,90,0"` moves a pretend mouse (at 2 s
 //! it's at pixel 300,90 of the strip with the button down, and so on), `--screens
@@ -302,7 +303,7 @@ impl Game {
             frame: 0,
             next_frame: 0.0,
             done: false,
-            auto: if f.has("flat") { Some(Style::Flat) } else { f.has("auto").then_some(Style::Careful) },
+            auto: if f.has("flat") { Some(Style::Flat) } else if f.has("tricks") { Some(Style::Tricks) } else { f.has("auto").then_some(Style::Careful) },
             pedal: (0.0, false),
             seconds: f.num("seconds"),
             script: f.text("mouse").unwrap_or("").split(';').filter_map(|s| {

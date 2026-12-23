@@ -227,14 +227,13 @@ small program (`blip-jungle`).
 | What | Pays |
 | --- | --- |
 | 10 bananas | 1 |
-| Big air: 0.8 seconds or more off the ground | x2 |
+| Big air: 0.9 seconds or more off the ground | x2 |
 | River jump: over the water without a splash | x2 |
-| Wheelie: 1.5 seconds on the back wheel | x2 |
+| Wheelie: a second or more on the back wheel | x2 |
 | Backflip | x3 |
-| Front flip | x4 |
-| Double flip | x5 |
 
-A trick only counts once it's back on its wheels. The best one counts, plus 1 when there's more than one.
+A trick only counts once it's back on its wheels. The best one counts, plus 1 when there's more than one
+("FLIP + AIR x4"). A test (`jungle/tricks.rs`) has a simulated driver do each of them.
 
 ### What games pay
 

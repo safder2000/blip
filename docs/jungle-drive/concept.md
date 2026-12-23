@@ -1,9 +1,8 @@
-# Jungle drive (concept, nothing built yet)
+# Jungle drive
 
 Blip's third game: the pet drives through a jungle that grows along the bottom of the real desktop.
-Open [sketch.html](sketch.html) in a browser for a rough, playable version (hold the mouse button or
-the space bar for gas, let go to roll; the sound button turns the engine on). The sketch shows the
-feel and the look. It has one vehicle, one kind of tyre, and doesn't keep to the height below.
+It's built: `rust/crates/blip-app/src/jungle/`, its own small program (`blip-jungle`), 15 coins in the
+shop. [sketch.html](sketch.html) is the rough sketch it started from (open it in a browser).
 
 ## Decided
 
@@ -18,92 +17,75 @@ feel and the look. It has one vehicle, one kind of tyre, and doesn't keep to the
 8. **The engine sound is part of this game:** it climbs with the revs and drops at each gear change.
 9. **No instructions**, as everywhere in Blip: people find out by playing.
 
-## Suggested (change freely)
+## How it came out
 
 ### Height
 
-- Ground, plants and vehicle: about a **quarter** of the working area. On a 1536 x 912 one that's
-  about 230 px.
-- Nothing ever goes above a **third** (about 300 px there): not the highest jump, not the tallest
-  palm. Jumps go far rather than high, and the ground dips so there's room to fly.
-- The best height is something to feel, so make it one number and try 1/4, 0.3 and 1/3 early on.
-- It runs the whole width of the screen the pet is on, standing on the taskbar.
+- The strip is as wide as the screen and stands on the taskbar. Everything in it is drawn in pixels of
+  one size, as big as fits: 112 of them high, and never more than a third of the working area. On most
+  screens that's 29-33%. Where it would come out lower than a quarter there's more earth at the bottom.
+- Nothing leaves the strip: not the highest jump, not the tallest palm. Jumps go far rather than high.
+- `place.rs` works it out, and its test goes through 16 kinds of screens.
 
 ### Driving
 
 - One button. Held: gas, and in the air the nose comes up. Let go: it rolls, and the nose drops.
-- Pressing on the vehicle or the ground is gas. Clicks between the palms and above go to the windows
-  behind, as in Plasma. The right mouse button or the little x stops.
-- Tip over and the pet tumbles out, then pops back in where it was. A crash costs nothing.
+- Pressing anywhere on the jungle is gas. Clicks between the palms and above go to the windows behind.
+  The right mouse button or the x on the sign stops.
+- Tip over and the pet tumbles out, then it's back on its wheels where it was. A crash costs nothing.
+  The third time at the same spot, or stuck for 6 seconds with the gas down, it's put past it.
+- A wooden sign in the corner shows the distance, the bananas and the coins. Drag it to another screen
+  and the jungle grows there instead.
 
-### Vehicles
+### Vehicles and tyres
 
-Each has to *feel* different, not just look it:
+Found by driving far, not bought: they stand overgrown by the way, and driving up to one puts you in it.
 
-| Vehicle | Feels like |
-| --- | --- |
-| Jeep | the all-rounder you start with |
-| Buggy | light and quick, flies far, tips easily |
-| Monster truck | slow and steady, climbs anything, a deep engine |
-| Motorbike | two wheels, best for flips, hardest to land |
-
-### Tyres
-
-Tyres change grip, so which ones are best depends on what the track is made of:
-
-| Tyres | Good on | Bad on |
+| Found at | What | Feels like |
 | --- | --- | --- |
-| All-round | everything, a bit | |
-| Mud | mud, wet banks | slow on wood and stone |
-| Smooth | bridges, logs, stone: fastest | slides in mud |
-| Balloon | soft landings, shallow water | slow to speed up |
+| the start | Jeep | the all-rounder |
+| the start | All-round tyres | good at everything, a bit |
+| 450 m | Mud tyres | hold in mud and wet banks; slower on wood and stone |
+| 1050 m | Buggy | light and quick, flies far, tips easily |
+| 1950 m | Smooth tyres | the fastest, on bridges, trunks and stone; slide in mud |
+| 3300 m | Motorbike | best for flips, hardest to land |
+| 5100 m | Balloon tyres | soft landings, good in water; slow to speed up |
+| 7500 m | Monster truck | slow and steady, climbs anything, a deep engine |
 
-### Changing them
-
-A tiny garage: press on the vehicle while it stands still and it steps through what you have. No
-window, no menu, no text.
+A tap on the standing vehicle changes to the next one you have, a tap on a wheel to the next tyres. Once
+there's something to change, the sign has a small car and a small wheel that do the same while driving.
 
 ### The track
 
-- Built from pieces: hills, log ramps, rope bridges, mud pits, stepping stones, fallen trunks, a
-  stream to splash through. Which ones come next is drawn at random, never the same one twice
-  in a row.
-- Made from a number, like Plasma's levels, so a stretch can be made again for a test.
-- **Every stretch is driven by a simulated driver before it's used**, with every vehicle and the plain
-  tyres. One that can't be passed is thrown away.
-- It gets harder slowly with the distance and doesn't stop at some level: steeper, longer gaps, more mud.
-- The jungle changes on the way: riverbank, deep jungle, ruins, a rainy stretch.
+- Built from pieces: hills, ramps, rope bridges, mud, stepping stones, fallen trunks, streams, stone
+  steps and rivers to jump over. A stretch is 150 m, made from the track's number and its own, so it can
+  be made again for a test.
+- **Every stretch is driven by a simulated driver before it's used**, with every vehicle on plain tyres.
+  One that can't be passed is thrown away and made again.
+- It gets harder slowly with the distance and never stops: steeper, longer gaps, more mud.
+- Every 750 m the jungle changes: riverbank, deep jungle, ruins, rain.
+- One endless drive. The next time it goes on where you stopped, on the same track.
 
 ### Coins
 
-- Coins lie on the track. Big air x2, a flip x3, through the shared celebration in `games/fx.rs`.
-- The rules in [coins.md](../coins.md) hold: one line per coin, 6 at most for one trick, 40 an hour
-  for all games together.
-- `--keep` remembers the best distance, the vehicle and the tyres.
+- Ten bananas are a coin. Tricks pay through the shared celebration: see the table in
+  [coins.md](../coins.md), and its rules (40 coins an hour for all games together).
+- `--keep` remembers the track, the distance, the vehicle, the tyres, the bananas and the sound switch.
+- Buddies see how many kilometres you got.
 
 ### Engine sound
 
-- Worked out live from revs, gear and gas, in our own code; no sound files, like `sound.rs`. Each
+- Our own code, no recordings and no sound files (`engine.rs`). Every cylinder that fires pushes into
+  an exhaust pipe and a silencer; the revs, the gears and the gas come from how it really drives. Each
   vehicle has its own number of cylinders and gears, so each sounds different.
-- Don't copy code from the saved engine-sound page in `yolo/revving-mirror`: it's someone else's work
-  and no licence was found with it.
-- It keeps to Blip's own sound setting and volume, which is off until someone turns it on, and is
-  silent during calls and Do-not-disturb. This is an office.
-- Games don't make any sound yet, and aren't told about that setting. Both have to be added.
+- It's quieter than Blip's own sounds, calms down in top gear, and goes off after a few seconds of
+  standing about.
+- It keeps to Blip's Sound switch and volume (off until someone turns it on) and is silent during calls
+  and Do-not-disturb. The sign has a switch for the game alone.
 
-## Still open
+## Testing it
 
-- Are vehicles and tyres bought with coins, or found by driving far?
-- The game's name, and its price in the shop (Hoops is 4, Plasma 10).
-- One endless drive, or stretches with an end?
-
-## Building it
-
-- Start from the branch `claude/plasma-slingshot-075d04`, not from `main`: what games share
-  (`src/games/`, the coin rules, `--keep`) isn't on `main` yet.
-- "Another game" in [coins.md](../coins.md) lists what a new game needs. Its program would be
-  `src/jungle/`, `blip-jungle`.
-- Plasma and Hoops may be worked on at the same time. Leave `src/plasma/` and `src/hoops/` alone, and
-  keep changes to the shared files small.
-- First thing to try: one vehicle on a made-up track at the right height, on the real desktop.
-  Vehicles, tyres and the engine come after that feels good.
+The switches are at the top of `jungle/main.rs`. `cargo test --release -p blip-app --bin blip-jungle`
+drives a few dozen stretches; with `hundreds -- --ignored --nocapture` it's 320 of them with every vehicle
+on every kind of tyres. `engine_wav` (also ignored, needs `BLIP_SHOT=<folder>`) writes each engine to a
+sound file.

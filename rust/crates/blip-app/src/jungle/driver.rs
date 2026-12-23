@@ -4,7 +4,7 @@
 //! somebody who has played for five minutes.
 
 use super::cars::CARS;
-use super::sim::{Sim, GRAVITY, STEP};
+use super::sim::{tuck, Sim, GRAVITY, STEP};
 use super::track::{Leg, Track, LEG};
 
 /// How somebody drives.
@@ -14,12 +14,16 @@ pub enum Style {
     Careful,
     /// the pedal's always down
     Flat,
+    /// after flips and wheelies
+    Tricks,
 }
 
 /// Gas now?
 pub fn gas(s: &Sim, t: &Track, style: Style) -> bool {
-    if style == Style::Flat {
-        return true;
+    match style {
+        Style::Flat => return true,
+        Style::Tricks => return show_off(s, t),
+        Style::Careful => {}
     }
     if s.grounded() {
         // up on its back wheel, or about to go over
@@ -45,6 +49,25 @@ pub fn gas(s: &Sim, t: &Track, style: Style) -> bool {
     let slope = ((t.height(x + 12.0) - t.height(x - 12.0)) / 24.0).atan();
     let left = n as f64 * 0.02;
     s.a + s.w * left.min(0.45) < slope + 0.06
+}
+
+/// Somebody who's after tricks: turns right over when there's time for it, keeps the front wheel
+/// up when it's up.
+fn show_off(s: &Sim, t: &Track) -> bool {
+    let slope = |x: f64| ((t.height(x + 12.0) - t.height(x - 12.0)) / 24.0).atan();
+    if s.grounded() {
+        return s.a - slope(s.x) + 0.2 * s.w < 0.72;
+    }
+    // until it comes down, and how far round it gets by then with gas
+    let (mut x, mut y, mut vy, mut a, mut w, mut air) = (s.x, s.y, s.vy, s.a, s.w, s.air);
+    while y > t.height(x) + s.spec().height() && air < 3.0 {
+        (x, y, vy, air) = (x + s.vx * 0.02, y + vy * 0.02, vy - GRAVITY * 0.02, air + 0.02);
+        w += (s.spec().up * tuck(air) - w) * s.spec().turn * ((air - 0.05) / 0.35).clamp(0.0, 1.0) * 0.02;
+        a += w * 0.02;
+    }
+    let round = std::f64::consts::TAU;
+    let goal = slope(x) + if a > round - 0.6 { round * ((a + 0.6) / round).floor() } else { 0.0 };
+    s.a + s.w * (air - s.air).min(0.3) < goal
 }
 
 #[derive(Clone, Copy, Debug)]

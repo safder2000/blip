@@ -224,10 +224,18 @@ impl Pen {
                 self.go(n as f64 * long, Ground::Dirt, |u| y + high * 0.5 * (1.0 - (u / long * std::f64::consts::TAU).cos()));
             }
             Kind::Ramp => {
-                self.to(self.y.min(r.range(17.0, 25.0)), steep, Ground::Dirt);
+                // further on, now and then a great one: downhill to it first, and a long way to fly
+                let great = d > 0.1 && r.f() < 0.45;
+                if great {
+                    self.to(r.range(40.0, 48.0), steep, Ground::Dirt);
+                    self.flat(8.0, Ground::Dirt);
+                    self.to(r.range(19.0, 22.0), 0.42, Ground::Dirt);
+                } else {
+                    self.to(self.y.min(r.range(17.0, 25.0)), steep, Ground::Dirt);
+                }
                 self.flat(14.0, Ground::Dirt);
                 let (y, x) = (self.y, self.x());
-                let rise = r.range(12.0, 15.0 + 6.0 * d);
+                let rise = if great { r.range(20.0, 24.0) } else { r.range(12.0, 15.0 + 6.0 * d) };
                 let long = rise * r.range(2.15, 2.6);
                 let after = (y - r.range(0.0, 6.0)).max(LOW);
                 self.over(long, Ground::Wood, |u| y + rise * (u / long).powf(1.6), |_| y);
@@ -342,11 +350,11 @@ impl Pen {
                 self.go(long, Ground::Dirt, |u| y + rise * (u / long).powf(1.7));
                 self.catch(x, self.x(), r);
                 let lip = self.x();
-                let bed = r.range(5.0, 7.0).min(self.y - 12.0);
+                let bed = (y - r.range(6.0, 9.0)).max(5.0);
                 // the bank's no cliff: who's too slow rolls down it
-                self.slope(bed - self.y, 0.85, Ground::Dirt);
-                self.go(r.range(24.0, 46.0) + 60.0 * d, Ground::Stream, |u| bed + (u / 8.0).sin() * 0.5);
-                self.slope((y + rise - r.range(3.0, 7.0) - self.y).min(HIGH - self.y), 0.5, Ground::Dirt);
+                self.slope(bed - self.y, 1.0, Ground::Dirt);
+                self.go(r.range(8.0, 15.0) + 12.0 * d, Ground::Stream, |u| bed + (u / 8.0).sin() * 0.5);
+                self.slope((y + rise - r.range(3.0, 7.0) - self.y).min(HIGH - self.y), 0.62, Ground::Dirt);
                 self.water(lip, self.x(), bed + 5.0);
                 self.flat(8.0, Ground::Dirt);
                 let down = r.range(4.0, 9.0).min(self.y - LOW);
