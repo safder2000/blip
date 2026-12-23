@@ -141,6 +141,8 @@ struct Game {
     /// the next stretch, being made
     coming: Option<JoinHandle<track::Leg>>,
     picked: HashSet<(u32, usize)>,
+    /// what stands by the way on the track there is
+    finds: Vec<(Find, Sim)>,
     sim: Sim,
     /// driving time not driven yet
     owed: f64,
@@ -253,6 +255,7 @@ impl Game {
             track,
             coming: None,
             picked: HashSet::new(),
+            finds: vec![],
             sim,
             owed: 0.0,
             phase: Phase::Coming,
@@ -303,6 +306,7 @@ impl Game {
             g.view.never_catch_clicks();
         }
         g.lay_out(home);
+        g.place_finds();
         Some(g)
     }
 
@@ -411,6 +415,7 @@ impl Game {
         if self.coming.as_ref().is_some_and(|c| c.is_finished() || self.track.end() < self.sim.x + self.strip.w as f64) {
             if let Some(l) = self.coming.take().and_then(|c| c.join().ok()) {
                 self.track.legs.push(l);
+                self.place_finds();
             }
         }
         if self.coming.is_none() && self.track.end() < self.sim.x + 2.2 * LEG {
@@ -421,6 +426,15 @@ impl Game {
             let old = self.track.legs.remove(0);
             self.picked.retain(|p| p.0 != old.n);
         }
+    }
+
+    /// What you don't have yet, where it stands.
+    fn place_finds(&mut self) {
+        let (t, kept, legs) = (&self.track, &self.kept, self.track.legs[0].n..=self.track.legs[self.track.legs.len() - 1].n);
+        self.finds = FINDS.iter().filter(|(n, f)| legs.contains(n) && !kept.has(*f)).map(|(n, f)| {
+            let car = if let Find::Car(c) = f { *c } else { 0 };
+            (*f, Sim::new(car, 0, *n as f64 * LEG + 30.0, t))
+        }).collect();
     }
 
     /// The camera: the vehicle's a third of the way across, further back the faster it goes.
@@ -684,6 +698,7 @@ impl Game {
     /// Got as far as something that stands by the way: it's yours, and you're in it.
     fn found(&mut self, f: Find, now: f64) {
         log(&format!("found {f:?}"));
+        self.place_finds();
         match f {
             Find::Car(c) => self.change(c, self.kept.tyre, now),
             Find::Tyre(t) => self.change(self.kept.car, t, now),
@@ -854,6 +869,7 @@ impl Game {
             grown: self.grown,
             picked: &self.picked,
             bits: &self.bits,
+            finds: &self.finds,
             car: true,
             pet: matches!(self.phase, Phase::Driving | Phase::Moving),
             lean: self.lean.0,
@@ -1134,7 +1150,7 @@ mod pictures {
             let mut sim = sim::Sim::new(i % 4, i % 3, x, &t);
             for _ in 0..900 { sim.step(&t, false) }
             let mut cv = Canvas::new(640, 112);
-            let v = draw::View { track: &t, sim: &sim, cam: x as i32 - 180, now: 3.0 + i as f64, grown: 1.0, picked: &Default::default(), bits: &Default::default(), car: true, pet: true, lean: 0.0, bob: 0.0, glow: 0.0 };
+            let v = draw::View { track: &t, sim: &sim, cam: x as i32 - 180, now: 3.0 + i as f64, grown: 1.0, picked: &Default::default(), bits: &Default::default(), finds: &[], car: true, pet: true, lean: 0.0, bob: 0.0, glow: 0.0 };
             s.draw(&mut cv, &v);
             garage::blit(&mut sheet, &cv, 0, 116 * i as i32);
         }

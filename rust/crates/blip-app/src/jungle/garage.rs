@@ -219,6 +219,23 @@ impl Garage {
     }
 }
 
+/// A tyre by itself, its middle at (cx, cy).
+pub fn tyre(cv: &mut Canvas, kind: usize, cx: f64, cy: f64, r: f64, turn: f64) {
+    let k = r as i32 + 4;
+    let mut own = Canvas::new(2 * k, 2 * k);
+    for y in 0..2 * k {
+        for x in 0..2 * k {
+            let (dx, dy) = ((x - k) as f64 + 0.5, (y - k) as f64 + 0.5);
+            let d = dx.hypot(dy);
+            if let Some(c) = wheel(kind, [STEEL[0], STEEL[2]], r, d / r, dy.atan2(dx) - turn, (-dy - dx * 0.5) / (d + 0.01)) {
+                own.px[(y * 2 * k + x) as usize] = 0xff00_0000 | c;
+            }
+        }
+    }
+    edge(&mut own);
+    blit(cv, &own, cx.round() as i32 - k, cy.round() as i32 - k);
+}
+
 /// Copy the solid pixels of `from` with its corner at (x, y).
 pub fn blit(cv: &mut Canvas, from: &Canvas, x: i32, y: i32) {
     let (x0, x1) = (0.max(-x), from.w.min(cv.w - x));
