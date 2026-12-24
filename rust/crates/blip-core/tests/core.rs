@@ -9,8 +9,11 @@ use blip_core::pet::{BodyCmd, Ev, Pet, BABY_END, CHILD_END, EGG_TIME};
 use blip_core::timers::{self, Timers};
 use chrono::{Datelike, Local, TimeZone};
 
+/// An empty folder of its own for every call: tests run at the same time, and several want a "pet".
 fn tmp(name: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("blip-core-test-{}-{name}", std::process::id()));
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("blip-core-test-{}-{n}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
