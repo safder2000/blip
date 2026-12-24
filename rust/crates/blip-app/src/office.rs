@@ -617,6 +617,7 @@ pub fn on_its_way(app: &App, id: &str) -> bool {
 
 fn answer_trade(app: &mut App, tid: &str, yes: bool) {
     let Some((src, give, want)) = app.office.trades_in.remove(tid) else { return };
+    crate::log(&format!("swap: {} to {give} for {want}", if yes { "yes" } else { "no" }));
     // they give `give`, we give `want`
     if yes && app.pet.can_take(&give, &want, blip_core::now()) && !on_its_way(app, &give) && !on_its_way(app, &want) {
         // theirs changes when this reaches them, so ours only once it has (`trade_reached`)
@@ -632,6 +633,7 @@ fn answer_trade(app: &mut App, tid: &str, yes: bool) {
 /// Our yes to a swap got there (or didn't: then nothing has changed on either side).
 fn trade_reached(app: &mut App, tid: &str, ok: bool) {
     let Some((src, give, want)) = app.office.trades_yes.remove(tid) else { return };
+    crate::log(&format!("swap: the yes {}", if ok { "got there" } else { "didn't get there" }));
     if ok && app.pet.swap_item(&want, &give) {
         app.board(&format!("Swapped! New: {}", item_name(&give)), 4.0);
         app.windows_dirty = true;
