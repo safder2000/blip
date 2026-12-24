@@ -927,12 +927,13 @@ impl Game {
         let (x, y) = self.level.portal;
         let c = color(reward.times);
         self.stage.quiet();
-        // everything it flew through lights up gold
+        // everything it flew through lights up gold (or in the plasma's own colour)
         let path = std::mem::take(&mut self.flown);
-        for w in path.windows(2) {
-            self.stage.burn(w[0], w[1], 6.0, 0.72, 3);
+        let own = self.kept.looks.glow > 0;
+        for (i, w) in path.windows(2).enumerate() {
+            self.stage.burn(w[0], w[1], 6.0, 0.72, if own { draw::OWN + (i % 8) as u8 } else { 3 });
         }
-        self.stage.burn((x, y), (x, y), 26.0 + 5.0 * big, 1.0, 3);
+        self.stage.burn((x, y), (x, y), 26.0 + 5.0 * big, 1.0, if own { self.trail(now) } else { 3 });
         self.stage.spray(x, y, 30 + 14 * reward.times as u32, None, 150.0 + 26.0 * big, c);
         self.stage.spray(x, y, 20, None, 110.0, 0xffd23f);
         self.stage.ring(x, y, 40.0 + 16.0 * big, 0.5, c);

@@ -151,6 +151,9 @@ fn wall(t: &Theme, tint: u32) -> u32 {
 fn savings(ui: &Ui, t: &Theme, r: Rect, k: f32) {
     let p = gui::px(ui, 1.0);
     gui::pixel_frame(ui, r, p, c(t.track), None);
+    if k <= 0.0 {
+        return;
+    }
     let w = (r.width() * k.clamp(0.0, 1.0)).max(2.0 * p);
     gui::pixel_frame(ui, Rect::from_min_size(r.min, Vec2::new(snap(ui, w), r.height())), p, c(gui::blend(t.track, COIN, 0.75)), None);
 }
@@ -713,7 +716,7 @@ fn game(ui: &mut Ui, t: &Theme, app: &App, id: &'static str, more: bool, s: &mut
     let tall = w < 400.0;
     let cell = fit(ui, SCENE.0, SCENE.1, if tall { Vec2::new(w - 12.0, 160.0) } else { Vec2::new(200.0, 124.0) }, 4.0);
     let pic = Vec2::new(SCENE.0 as f32 * cell, SCENE.1 as f32 * cell);
-    let (r, _) = ui.allocate_exact_size(Vec2::new(w, pic.y + if tall { 122.0 } else { 12.0 }), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(Vec2::new(w, pic.y + if tall { 108.0 } else { 12.0 }), Sense::hover());
     if !ui.is_rect_visible(r) {
         return;
     }
