@@ -83,6 +83,22 @@ fn put_hat(g: &mut Sprite, cells: Vec<(Cell, Color)>, cx: i32, top: i32) {
     put_outlined(g, &cells);
 }
 
+/// A tall hat, whole and in front of the ears: they peek out behind it (if there's enough of them
+/// left to see that it's an ear).
+fn put_tall(g: &mut Sprite, cells: &[(Cell, Color)], cx: i32, top: i32) {
+    let high = cells.iter().map(|c| c.0 .1).min().unwrap_or(top);
+    g.retain(|(x, y), _| *y >= high || !(cx - 3..=cx + 2).contains(x));
+    put_edged(g, cells, top);
+    let mine: Shape = cells.iter().map(|c| c.0).collect();
+    for left in [true, false] {
+        let ear = |p: &Cell| p.1 < top && (p.0 < cx) == left && !mine.contains(p);
+        if g.iter().filter(|(p, c)| ear(p) && **c != col::OUT).count() < 5 {
+            g.retain(|p, _| !ear(p));
+        }
+    }
+    put_outlined(g, cells);
+}
+
 /// A picture made of letters with its bottom middle at (x, y): '.' is nothing.
 fn drawn(rows: &[&str], x: i32, y: i32, ink: impl Fn(char) -> Color) -> Vec<(Cell, Color)> {
     let h = rows.len() as i32;
@@ -327,7 +343,7 @@ pub fn add_wear(g: &mut Sprite, look: &PetLook, wear: &[String]) {
                 for x in cx - 3 - w..=cx + w + 2 {
                     cells.push(((x, fg.top), if x < cx { a } else { dark }));
                 }
-                put_hat(g, cells, cx, fg.top);
+                put_tall(g, &cells, cx, fg.top);
             }
             "propeller" => {
                 let w = (fg.rx * 0.7).round() as i32;
@@ -345,7 +361,9 @@ pub fn add_wear(g: &mut Sprite, look: &PetLook, wear: &[String]) {
                 for x in cx - 1 - hw..=cx + hw {
                     cells.push(((x, fg.top), if x < cx + hw - 1 { 0xd94343 } else { 0xb03030 }));
                 }
-                cells.push(((cx, fg.top - n - 1), 0x8a8fa0));
+                put_hat(g, cells, cx, fg.top);
+                // it turns in front of the ears
+                let mut cells = vec![((cx, fg.top - n - 1), 0x8a8fa0)];
                 let y = fg.top - n - 2;
                 // the blades: wide, then seen from the side
                 if look.frame % 2 == 0 {
@@ -358,7 +376,7 @@ pub fn add_wear(g: &mut Sprite, look: &PetLook, wear: &[String]) {
                     cells.push(((cx + 1, y), 0xffb02e));
                 }
                 cells.push(((cx, y), 0xff5a5a));
-                put_hat(g, cells, cx, fg.top);
+                put_edged(g, &cells, fg.top - n);
             }
             _ => {}
         }
