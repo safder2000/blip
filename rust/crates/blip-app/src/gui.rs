@@ -358,6 +358,14 @@ pub fn px(ui: &Ui, want: f32) -> f32 {
     (want * ppp).round().max(1.0) / ppp
 }
 
+/// A block of pixel art, with hard edges. (egui softens the edges of its rectangles, and one that's a
+/// single screen pixel wide and high disappears: at 100% scale small letters lost their sides.)
+fn block(painter: &egui::Painter, r: Rect, col: Color32) {
+    let mut m = egui::Mesh::default();
+    m.add_colored_rect(r, col);
+    painter.add(m);
+}
+
 /// A 5x7 pixel icon at (x, y), `p` points per cell.
 pub fn paint_glyph(ui: &Ui, x: f32, y: f32, rows: [u8; 7], p: f32, col: Color32) {
     let (x, y) = (snap(ui, x), snap(ui, y));
@@ -370,7 +378,7 @@ pub fn paint_glyph(ui: &Ui, x: f32, y: f32, rows: [u8; 7], p: f32, col: Color32)
                 (true, None) => col_start = Some(cx),
                 (false, Some(s)) => {
                     let r0 = Rect::from_min_max(Pos2::new(x + s as f32 * p, y + r as f32 * p), Pos2::new(x + cx as f32 * p, y + (r + 1) as f32 * p));
-                    painter.rect_filled(r0, 0.0, col);
+                    block(painter, r0, col);
                     col_start = None;
                 }
                 _ => {}
@@ -411,7 +419,7 @@ pub fn paint_sprite(ui: &Ui, g: &Sprite, x: f32, y: f32, p: f32) {
         }
         let run = (j - i) as f32;
         let r = Rect::from_min_size(Pos2::new(x + (cx - bx) as f32 * p, y + (cy - by) as f32 * p), Vec2::new(run * p, p));
-        painter.rect_filled(r, 0.0, c(col));
+        block(painter, r, c(col));
         i = j;
     }
 }
@@ -795,4 +803,41 @@ pub fn volume_bars(ui: &mut Ui, t: &Theme, value: f64, last_on: f64, dim: bool) 
         (((rx - x0) / (bw + gap)).floor() as i64 + 1).clamp(0, n as i64) as f64 * 10.0
     };
     (new != (lvl * 10) as f64).then_some(new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The smallest pixel letters are whole at every scale, down to one screen pixel per cell.
+    #[test]
+    fn small_letters_are_whole() {
+        for (ppp, cell) in [(1.0, 1), (1.0, 2), (1.25, 1), (1.25, 2), (1.5, 2), (2.0, 1), (2.0, 3)] {
+            for ch in "ONX2".chars() {
+                let ctx = egui::Context::default();
+                ctx.set_pixels_per_point(ppp);
+                let mut soft = Painter::default();
+                let (w, h) = (120usize, 120usize);
+                let mut buf = vec![0u32; w * h];
+                // (the second time the scale has been taken over)
+                for _ in 0..2 {
+                    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(w as f32 / ppp))), ..Default::default() };
+                    let out = ctx.run_ui(input, |ui| paint_glyph(ui, 10.0 / ppp, 10.0 / ppp, pixfont::glyph(ch), cell as f32 / ppp, Color32::WHITE));
+                    let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
+                    let mut td = out.textures_delta;
+                    soft.update_textures(&td);
+                    td.clear();
+                    buf.fill(0);
+                    soft.paint(&prims, out.pixels_per_point, &mut buf, w, h);
+                }
+                for y in 0..7 * cell {
+                    for x in 0..5 * cell {
+                        let want = pixfont::glyph(ch)[y / cell] & (0x10 >> (x / cell)) != 0;
+                        let got = buf[(10 + y) * w + 10 + x] & 0xff_ffff;
+                        assert_eq!(got, if want { 0xff_ffff } else { 0 }, "{ch} at {ppp} with {cell} a cell: {x},{y}");
+                    }
+                }
+            }
+        }
+    }
 }
