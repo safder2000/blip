@@ -34,11 +34,12 @@ catch. Every pet loves one food and can't stand another, gets muddy (shake it cl
 then catches a cold or eats too many treats; see [docs/care.md](docs/care.md).
 
 A looked-after pet slowly finds and digs up coins while you're at your desk. Spend them in the
-Shop (hats, glasses, pickaxes, pills, little games) and swap wearables with buddies. It never asks for
-attention and can be switched off in Settings; see [docs/coins.md](docs/coins.md).
+Shop, where your pet tries on the hats and glasses you point at (there are pickaxes, pills and little
+games too), and swap wearables with buddies. It never asks for attention and can be switched off in
+Settings; see [docs/coins.md](docs/coins.md).
 
 The games are played right on the desktop, over whatever is open. **Plasma**: charge up and bank your
-pet off the edges of the screen into the portal.
+pet off the edges of the screen into the portal. Other colours, portals and slingshots are in the shop.
 
 ![Plasma: the pet shoots across the desktop as a bolt of plasma, bounces three times and goes into the portal](assets/plasma.gif)
 

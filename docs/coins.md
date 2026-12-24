@@ -23,8 +23,9 @@ away from work. Reviewed by a critic pass before building; their changes are fol
 8. **No surveillance.** Colleagues never see counts (coins, digs, hours). Only what the pet
    wears, its pickaxe, and how many different finds it has. "Show my pet's things to buddies"
    can be switched off.
-9. **Finite and honest.** Everything can be had in about six weeks of normal use. No paid
-   anything, no loot boxes. New items come with updates.
+9. **Finite and honest.** Everything can be had in about ten weeks of normal use from digging alone,
+   sooner with games. No paid anything, no loot boxes. New items come with updates, and nothing in the
+   shop says that they're new.
 
 ## Earning
 
@@ -51,10 +52,16 @@ have paused, one muted line saying why ("Blip is bored", "asleep", "you're away"
 | Gold pickaxe | pickaxe | 450 |
 | Diamond pickaxe | pickaxe | 1200 |
 | Sunglasses | face | 30 |
+| Heart glasses | face | 45 |
 | Round glasses | face | 50 |
+| Monocle | face | 140 |
+| Woolly hat | head | 35 |
 | Party hat | head | 40 |
 | Flower | head | 80 |
+| Headphones | head | 90 |
 | Hard hat | head | 120 |
+| Wizard hat | head | 260 |
+| Propeller cap | head | 600 |
 | Crown | head | 1500 |
 | Energy pill | use: +40 Energy now | 20 |
 | Sleep pill | use while asleep: this nap recovers 3× faster | 15 |
@@ -65,14 +72,31 @@ have paused, one muted line saying why ("Blip is bored", "asleep", "you're away"
 
 Pickaxes replace each other (no selling). One hat and one pair of glasses can be worn at a time;
 the pet chirps once when it puts on something new. Wearables show in every pose except the
-curled-up ball. Wallet, wardrobe and finds belong to the person: they carry over to a new egg.
+curled-up ball. Each of the four pickaxes looks its own while digging. Wallet, wardrobe and finds belong
+to the person: they carry over to a new egg.
+
+What there is for Plasma and for Jungle drive is listed with those games, below.
+
+Ids are for ever. One that has been released never changes and never goes, new ones are added at the end
+of the list, and a save with an id this Blip doesn't know keeps it. So somebody can go back to an older
+Blip and on to the new one again, and still has everything.
 
 ## Looking around the shop
 
-The shop is a set of shelves: each thing sits on its own little shelf with its price (or what you
-can do with it: Wear, Put out, Play, Use) on a pixel button underneath, and a small badge when
-it's yours, worn or out. Hovering a thing tells you what it does. The shop is a page of
-Settings (the menu's Shop button opens it there), with your coins next to it on the left.
+The shop is a page of Settings (the menu's Shop button opens it there), with your coins at the top. It
+shows one shelf at a time: **Wear**, **Games**, **Plasma**, **Jungle drive**, **Tools** (pickaxes and
+pills) and **Finds**. The tabs stay where they are, whatever is open.
+
+Over the shelf is a small show window with your own pet in it. Point at a hat or glasses and it tries
+them on; point at anything else and that's in the window, with what it does and what it costs. A thing
+that's too expensive says how many coins are missing, and a thin line under its price shows how far you
+are. Nothing blinks and nothing asks to be bought.
+
+Every thing has a picture of its own, drawn in code (`shelf.rs`; the vehicles and Plasma's looks draw
+themselves): games are small scenes with your pet in them, as it looks now. A frame and **ON** mean it's
+worn or in use, a tick that it's yours, a dim price that it's too much for now. The button underneath
+does it: buy, Wear / Take off, Use / Put away, Play. In a narrow window the list on the left shrinks to
+its icons.
 
 **Music controls** aren't sold: Settings -> Menu -> Music controls adds a Music row to the pet's
 menu with previous, play/pause and next buttons for whatever is playing (the same as the
@@ -199,6 +223,19 @@ The gear next to the score has these switches, all of them remembered:
   levels, for who'd rather keep the rest of the screen free. Drag it by its top edge. It pays the
   same out of the same hourly limit, and remembers its own level.
 
+Whoever has the game finds other looks for it in the shop. They're only looks: how it flies and what it
+pays stays exactly the same, and every colour keeps its dark haze, so it shows on white and on dark.
+
+| For Plasma | Kind | Price |
+| --- | --- | --- |
+| Lime, Rose, Ember, Gold, Aurora | colour of the bolt, its trail and its sparks | 10, 10, 25, 40, 90 |
+| Doughnut, Stone ring, Black hole | portal | 45, 70, 150 |
+| Wooden fork, Crystal | slingshot | 30, 100 |
+
+What's bought is on right away. To change it, click its little picture in the game's own menu (the
+gear), or Use / Put away in the shop; the ones it came with stay there too. The menu only has a row for
+what somebody has something of.
+
 If a screen is plugged in, unplugged or changed during play, the level is laid out again on what's
 there, on a screen that's still there. A shot in the air at that moment doesn't count as a try.
 
@@ -250,6 +287,9 @@ buddies aren't sent them (a Blip reads 16 ids of what a buddy owns, and hats cou
 They're kept in the same `owned` list; an older Blip that finds them there leaves them alone. An id that
 has been released never changes.
 
+Vehicle, tyres, paint and built-in parts can be changed in the game's garage or in the shop. Both write
+the same line (`--keep`, below), and what's just been bought is on.
+
 ### What games pay
 
 All games together give at most 40 coins an hour. Once those are gone you can play on; shots still
@@ -283,6 +323,12 @@ Buddies can swap **wearables**: in the Buddies window, "Swap" on a buddy → pic
 one of theirs → they get a card "Ana wants to swap her Party hat for your Sunglasses" with
 Swap / No thanks. Nothing is ever given away: it's always one for one, both say yes, and an
 offer lapses after 5 minutes. Pickaxes, pills and finds can't be traded (they show effort).
+
+Nothing gets lost or doubled on the way. Whoever says yes only changes their own side once the other
+Blip has the answer; if it can't be reached, nothing is swapped on either side. An offer survives a
+restart, and a thing that's in one can't be bought or offered again meanwhile. Each Blip says how many
+wearables it knows (one that says nothing knows the first six), and only those can be offered to it or
+asked of it, so a new hat never ends up in an older Blip that can't show it.
 
 ## Also in this update
 

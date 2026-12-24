@@ -2,8 +2,8 @@
 //! bought in the shop like everything else and land in the same `owned` list, but they aren't in
 //! `coins::ITEMS`: they can't be worn or swapped, and buddies don't get to see them.
 //!
-//! Blip starts the game with `--have` and the ids of what's owned; what's chosen of it, the game
-//! remembers itself. What a part really does and looks like is the game's business: for Jungle
+//! Blip starts the game with `--have` and the ids of what's owned; what's chosen of it is in the
+//! game's own `--keep` line, which its menu and the shop both change. What a part really does and looks like is the game's business: for Jungle
 //! drive that's `jungle/cars.rs` (numbers) and `jungle/garage.rs` (pictures, for the shop too), for
 //! Plasma `plasma/looks.rs`. Plasma's are only looks: they never change how it plays or pays.
 //!
